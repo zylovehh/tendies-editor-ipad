@@ -147,6 +147,13 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // 每页加载完都在右下角贴一个版本号角标，用户一眼能确认装的是哪版。
+            // 版本号取 UpdateChecker.localTag，改版时只改那一处，这里自动跟着变。
+            let tag = UpdateChecker.localTag
+            let badgeJS = """
+            (function(){if(document.getElementById('tendies-version-badge'))return;var d=document.createElement('div');d.id='tendies-version-badge';d.textContent='壁纸坊 \(tag)';d.style.cssText='position:fixed;right:10px;bottom:10px;z-index:99999;background:rgba(0,0,0,0.55);color:#fff;font-size:11px;padding:3px 8px;border-radius:10px;pointer-events:none;font-family:-apple-system,sans-serif;';document.body.appendChild(d);})();
+            """
+            webView.evaluateJavaScript(badgeJS, completionHandler: nil)
             // 页面加载完：如果有待导入的分享文件，现在发给网页。
             guard incomingFile.pending != nil else { return }
             deliverPendingImport()
