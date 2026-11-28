@@ -121,10 +121,15 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
       if (get('bounds.size.height') != null) base[stateName + '_height'] = Number(get('bounds.size.height'));
       if (get('opacity') != null) base[stateName + '_opacity'] = Number(get('opacity'));
     }
-    for (const animation of xmlChildrenByLocalName(layer, 'animation')) {
-      const values = xmlChildrenByLocalName(animation, 'values')[0];
-      const frames = values ? xmlChildrenByLocalName(values, 'integer').concat(xmlChildrenByLocalName(values, 'real')).map(v => Number(v.getAttribute('value'))).filter(Number.isFinite) : [];
-      if (frames.length > 1) base.animations.push({ keyPath: animation.getAttribute('keyPath'), duration: Math.max(.1, Number(animation.getAttribute('duration') || 3)), values: frames });
+    // 动画元素可能是 <animation> 也可能是 <p>（Wallive 用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
+    for (const anims of xmlChildrenByLocalName(layer, 'animations')) {
+      for (const animation of anims.children) {
+        const kp = animation.getAttribute && animation.getAttribute('keyPath');
+        if (!kp) continue;
+        const values = xmlChildrenByLocalName(animation, 'values')[0];
+        const frames = values ? xmlChildrenByLocalName(values, 'integer').concat(xmlChildrenByLocalName(values, 'real')).map(v => Number(v.getAttribute('value'))).filter(Number.isFinite) : [];
+        if (frames.length > 1) base.animations.push({ keyPath: kp, duration: Math.max(.1, Number(animation.getAttribute('duration') || 3)), values: frames });
+      }
     }
     layers.push(base);
   }
@@ -249,6 +254,28 @@ async function importPosterKitTendies(file) {
   });
 }
 
+// 预览用缩小图：最长边超过 maxSide 就等比缩小到 maxSide，PNG 输出；
+// 不支持 createImageBitmap 的老系统直接返回原图。只影响预览显示，不影响导出（导出走编辑器自己的工程数据）。
+async function downscaleImageForPreview(blob, maxSide) {
+  if (!blob.type.startsWith('image/') || typeof createImageBitmap !== 'function') return blob;
+  const bmp = await createImageBitmap(blob);
+  try {
+    const w = bmp.width, h = bmp.height;
+    if (Math.max(w, h) <= maxSide) return blob;
+    const scale = maxSide / Math.max(w, h);
+    const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(bmp, 0, 0, cw, ch);
+    const out = await new Promise(res => canvas.toBlob(res, 'image/png'));
+    return out || blob;
+  } finally {
+    if (bmp.close) bmp.close();
+  }
+}
+
 // 把某一“张”壁纸的图层资源读成 blob 挂到预览上（单张包直接走这里，多张包等用户选完再走这里）。
 async function loadWallpaperGroups(zip, wp, fileName) {
   clearImportedTendies();
@@ -261,7 +288,10 @@ async function loadWallpaperGroups(zip, wp, fileName) {
       const blob = await entry.async('blob');
       totalAssetBytes += blob.size;
       if (totalAssetBytes > 350 * 1024 * 1024) throw new Error('解压资源超过 350 MB，已停止以保护 iPad 内存');
-      const url = URL.createObjectURL(typedBlob(blob, layer.src));
+      // 大图先缩小再预览：原图 1440x3120 直接解码很占内存，iPad 上容易闪退；缩小失败就用原图，不挡导入。
+      let previewBlob = blob;
+      try { previewBlob = await downscaleImageForPreview(blob, 1200); } catch (e) {}
+      const url = URL.createObjectURL(typedBlob(previewBlob, layer.src));
       importedTendiesURLs.push(url);
       layer.url = url;
       imageCount++;
@@ -351,7 +381,9 @@ function renderImportedTendies() {
       host.appendChild(img);
       // Recreate simple CAKeyframeAnimation tracks as CSS animations for common properties.
       const anim = layer.animations.find(a => a.keyPath === 'position.y');
-      if (anim && anim.values.length >= 2) {
+      // 值全一样的不播（手势动画很多是定值，播了也不动还白占资源）。
+      const varies = anim && anim.values.length >= 2 && anim.values.some(v => v !== anim.values[0]);
+      if (varies) {
         const name = 'caml_' + layer.id.replace(/[^a-z0-9]/gi,'');
         const frames = anim.values.map((v,i) => (i/(anim.values.length-1)*100).toFixed(2) + '%{top:' + (v - val('height',layer.height)/2) + 'px}').join('');
         const style = document.createElement('style'); style.textContent = '@keyframes ' + name + '{' + frames + '}';
@@ -986,10 +1018,15 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
       if (get('bounds.size.height') != null) base[stateName + '_height'] = Number(get('bounds.size.height'));
       if (get('opacity') != null) base[stateName + '_opacity'] = Number(get('opacity'));
     }
-    for (const animation of xmlChildrenByLocalName(layer, 'animation')) {
-      const values = xmlChildrenByLocalName(animation, 'values')[0];
-      const frames = values ? xmlChildrenByLocalName(values, 'integer').concat(xmlChildrenByLocalName(values, 'real')).map(v => Number(v.getAttribute('value'))).filter(Number.isFinite) : [];
-      if (frames.length > 1) base.animations.push({ keyPath: animation.getAttribute('keyPath'), duration: Math.max(.1, Number(animation.getAttribute('duration') || 3)), values: frames });
+    // 动画元素可能是 <animation> 也可能是 <p>（Wallive 用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
+    for (const anims of xmlChildrenByLocalName(layer, 'animations')) {
+      for (const animation of anims.children) {
+        const kp = animation.getAttribute && animation.getAttribute('keyPath');
+        if (!kp) continue;
+        const values = xmlChildrenByLocalName(animation, 'values')[0];
+        const frames = values ? xmlChildrenByLocalName(values, 'integer').concat(xmlChildrenByLocalName(values, 'real')).map(v => Number(v.getAttribute('value'))).filter(Number.isFinite) : [];
+        if (frames.length > 1) base.animations.push({ keyPath: kp, duration: Math.max(.1, Number(animation.getAttribute('duration') || 3)), values: frames });
+      }
     }
     layers.push(base);
   }
@@ -1114,6 +1151,28 @@ async function importPosterKitTendies(file) {
   });
 }
 
+// 预览用缩小图：最长边超过 maxSide 就等比缩小到 maxSide，PNG 输出；
+// 不支持 createImageBitmap 的老系统直接返回原图。只影响预览显示，不影响导出（导出走编辑器自己的工程数据）。
+async function downscaleImageForPreview(blob, maxSide) {
+  if (!blob.type.startsWith('image/') || typeof createImageBitmap !== 'function') return blob;
+  const bmp = await createImageBitmap(blob);
+  try {
+    const w = bmp.width, h = bmp.height;
+    if (Math.max(w, h) <= maxSide) return blob;
+    const scale = maxSide / Math.max(w, h);
+    const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(bmp, 0, 0, cw, ch);
+    const out = await new Promise(res => canvas.toBlob(res, 'image/png'));
+    return out || blob;
+  } finally {
+    if (bmp.close) bmp.close();
+  }
+}
+
 // 把某一“张”壁纸的图层资源读成 blob 挂到预览上（单张包直接走这里，多张包等用户选完再走这里）。
 async function loadWallpaperGroups(zip, wp, fileName) {
   clearImportedTendies();
@@ -1126,7 +1185,10 @@ async function loadWallpaperGroups(zip, wp, fileName) {
       const blob = await entry.async('blob');
       totalAssetBytes += blob.size;
       if (totalAssetBytes > 350 * 1024 * 1024) throw new Error('解压资源超过 350 MB，已停止以保护 iPad 内存');
-      const url = URL.createObjectURL(typedBlob(blob, layer.src));
+      // 大图先缩小再预览：原图 1440x3120 直接解码很占内存，iPad 上容易闪退；缩小失败就用原图，不挡导入。
+      let previewBlob = blob;
+      try { previewBlob = await downscaleImageForPreview(blob, 1200); } catch (e) {}
+      const url = URL.createObjectURL(typedBlob(previewBlob, layer.src));
       importedTendiesURLs.push(url);
       layer.url = url;
       imageCount++;
@@ -1216,7 +1278,9 @@ function renderImportedTendies() {
       host.appendChild(img);
       // Recreate simple CAKeyframeAnimation tracks as CSS animations for common properties.
       const anim = layer.animations.find(a => a.keyPath === 'position.y');
-      if (anim && anim.values.length >= 2) {
+      // 值全一样的不播（手势动画很多是定值，播了也不动还白占资源）。
+      const varies = anim && anim.values.length >= 2 && anim.values.some(v => v !== anim.values[0]);
+      if (varies) {
         const name = 'caml_' + layer.id.replace(/[^a-z0-9]/gi,'');
         const frames = anim.values.map((v,i) => (i/(anim.values.length-1)*100).toFixed(2) + '%{top:' + (v - val('height',layer.height)/2) + 'px}').join('');
         const style = document.createElement('style'); style.textContent = '@keyframes ' + name + '{' + frames + '}';
