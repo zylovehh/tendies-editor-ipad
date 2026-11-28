@@ -68,7 +68,7 @@ function decodeSrc(src) {
 }
 function parseCAMLDocument(xmlText, groupName, caDir) {
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length) throw new Error(groupName + ' 的 main.caml XML 格式错误');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error(groupName + ' 的 CAML XML 格式错误');
   const rootLayer = xmlChildrenByLocalName(doc, 'CALayer')[0];
   if (!rootLayer) return [];
   const stateMaps = new Map();
@@ -131,6 +131,28 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
   return layers;
 }
 
+// 读 Wallpaper.plist 认角色：Wallive 格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
+// 只能看 Wallpaper.plist 里 backgroundAnimationFileName / floatingAnimationFileNameKey /
+// foregroundAnimationFileName 三个值。XML plist 直接正则取，读不到就返回 null 走兜底。
+async function readWallpaperRoles(zip, wallpaperDir) {
+  try {
+    const entry = zip.file(wallpaperDir + 'Wallpaper.plist');
+    if (!entry) return null;
+    const text = await entry.async('string');
+    const get = (k) => {
+      const m = text.match(new RegExp('<key>' + k + '<\\/key>\\s*<string>([^<]+)<\\/string>'));
+      return m ? m[1].trim() : null;
+    };
+    const roles = {
+      Background: get('backgroundAnimationFileName'),
+      Floating: get('floatingAnimationFileNameKey'),
+      Foreground: get('foregroundAnimationFileName')
+    };
+    if (!roles.Background && !roles.Floating && !roles.Foreground) return null;
+    return roles;
+  } catch (e) { return null; }
+}
+
 async function importPosterKitTendies(file) {
   clearImportedTendies();
   importedTendies = null;
@@ -141,12 +163,20 @@ async function importPosterKitTendies(file) {
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new Error('文件头不是 ZIP/PosterKit 格式（缺少 PK 标记）');
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   const names = Object.keys(zip.files).filter(n => !zip.files[n].dir);
-  const camlPaths = names.filter(n => /\.ca\/main\.caml$/i.test(n));
-  if (!camlPaths.length) throw new Error('压缩包内没有找到 .ca/main.caml，暂不属于可识别的 PosterKit 壁纸包');
+  // Wallive 格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
+  const camlByDir = new Map();
+  for (const n of names) {
+    const m = n.match(/^(.*\.ca)\/(main|scene)\.caml$/i);
+    if (!m) continue;
+    const dir = m[1];
+    if (!camlByDir.has(dir) || m[2].toLowerCase() === 'main') camlByDir.set(dir, n);
+  }
+  const camlPaths = [...camlByDir.values()];
+  if (!camlPaths.length) throw new Error('压缩包内没有找到 .ca/main.caml 或 .ca/scene.caml，暂不属于可识别的 PosterKit 壁纸包');
   const groupDefs = [
-    { key:'Background', re:/_Background[^/]*\.ca\/main\.caml$/i },
-    { key:'Floating', re:/_Floating[^/]*\.ca\/main\.caml$/i },
-    { key:'Foreground', re:/_Foreground[^/]*\.ca\/main\.caml$/i }
+    { key:'Background', re:/_Background[^/]*\.ca\/(main|scene)\.caml$/i },
+    { key:'Floating', re:/_Floating[^/]*\.ca\/(main|scene)\.caml$/i },
+    { key:'Foreground', re:/_Foreground[^/]*\.ca\/(main|scene)\.caml$/i }
   ];
   // 按 .wallpaper 目录分组：一张壁纸 = 一组 Background/Floating/Foreground。
   // 原机容器整包里有 4 张壁纸，以前只取第一张，这里全解析出来让用户选。
@@ -160,13 +190,45 @@ async function importPosterKitTendies(file) {
   const wallpapers = [];
   for (const [key, paths] of wpMap) {
     const groups = [];
-    for (const def of groupDefs) {
-      const path = paths.find(p => def.re.test(p));
-      if (!path) continue;
+    const used = new Set();
+    const loadGroup = async (path, role) => {
       const xml = await zip.file(path).async('string');
       const caDir = path.slice(0, path.lastIndexOf('/'));
-      const layers = parseCAMLDocument(xml, def.key, caDir);
-      groups.push({ name:def.key, path, layers });
+      const layers = parseCAMLDocument(xml, role, caDir);
+      groups.push({ name: role, path, layers });
+      used.add(path);
+    };
+    // 先按名字匹配（Background/Floating/Foreground）。
+    for (const def of groupDefs) {
+      const path = paths.find(p => def.re.test(p));
+      if (!path || used.has(path)) continue;
+      await loadGroup(path, def.key);
+    }
+    // 剩下的按 Wallpaper.plist 认角色（Wallive 格式：s2/s3/s4 这种名字，名字里看不出角色）。
+    const rest = paths.filter(p => !used.has(p));
+    if (rest.length) {
+      const widx = rest[0].indexOf('.wallpaper/');
+      const roles = widx >= 0 ? await readWallpaperRoles(zip, rest[0].slice(0, widx + '.wallpaper/'.length)) : null;
+      if (roles) {
+        for (const role of ['Background', 'Floating', 'Foreground']) {
+          const caName = roles[role];
+          if (!caName) continue;
+          const path = rest.find(p => p.split('/').slice(-2, -1)[0] === caName);
+          if (!path || used.has(path)) continue;
+          await loadGroup(path, role);
+        }
+      }
+      // 还剩的：Clownfish_ 开头当 Floating，其他先补 Background、再补 Foreground，兜底别直接丢了。
+      for (const path of rest) {
+        if (used.has(path)) continue;
+        const caFolder = path.split('/').slice(-2, -1)[0] || '';
+        let role = null;
+        if (/^Clownfish_/i.test(caFolder)) role = 'Floating';
+        else if (!groups.some(g => g.name === 'Background')) role = 'Background';
+        else if (!groups.some(g => g.name === 'Foreground')) role = 'Foreground';
+        else continue;
+        await loadGroup(path, role);
+      }
     }
     const layerCount = groups.reduce((n,g)=>n+g.layers.length,0);
     if (!layerCount) continue;
@@ -871,7 +933,7 @@ function decodeSrc(src) {
 }
 function parseCAMLDocument(xmlText, groupName, caDir) {
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length) throw new Error(groupName + ' 的 main.caml XML 格式错误');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error(groupName + ' 的 CAML XML 格式错误');
   const rootLayer = xmlChildrenByLocalName(doc, 'CALayer')[0];
   if (!rootLayer) return [];
   const stateMaps = new Map();
@@ -934,6 +996,28 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
   return layers;
 }
 
+// 读 Wallpaper.plist 认角色：Wallive 格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
+// 只能看 Wallpaper.plist 里 backgroundAnimationFileName / floatingAnimationFileNameKey /
+// foregroundAnimationFileName 三个值。XML plist 直接正则取，读不到就返回 null 走兜底。
+async function readWallpaperRoles(zip, wallpaperDir) {
+  try {
+    const entry = zip.file(wallpaperDir + 'Wallpaper.plist');
+    if (!entry) return null;
+    const text = await entry.async('string');
+    const get = (k) => {
+      const m = text.match(new RegExp('<key>' + k + '<\\/key>\\s*<string>([^<]+)<\\/string>'));
+      return m ? m[1].trim() : null;
+    };
+    const roles = {
+      Background: get('backgroundAnimationFileName'),
+      Floating: get('floatingAnimationFileNameKey'),
+      Foreground: get('foregroundAnimationFileName')
+    };
+    if (!roles.Background && !roles.Floating && !roles.Foreground) return null;
+    return roles;
+  } catch (e) { return null; }
+}
+
 async function importPosterKitTendies(file) {
   clearImportedTendies();
   importedTendies = null;
@@ -944,12 +1028,20 @@ async function importPosterKitTendies(file) {
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new Error('文件头不是 ZIP/PosterKit 格式（缺少 PK 标记）');
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   const names = Object.keys(zip.files).filter(n => !zip.files[n].dir);
-  const camlPaths = names.filter(n => /\.ca\/main\.caml$/i.test(n));
-  if (!camlPaths.length) throw new Error('压缩包内没有找到 .ca/main.caml，暂不属于可识别的 PosterKit 壁纸包');
+  // Wallive 格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
+  const camlByDir = new Map();
+  for (const n of names) {
+    const m = n.match(/^(.*\.ca)\/(main|scene)\.caml$/i);
+    if (!m) continue;
+    const dir = m[1];
+    if (!camlByDir.has(dir) || m[2].toLowerCase() === 'main') camlByDir.set(dir, n);
+  }
+  const camlPaths = [...camlByDir.values()];
+  if (!camlPaths.length) throw new Error('压缩包内没有找到 .ca/main.caml 或 .ca/scene.caml，暂不属于可识别的 PosterKit 壁纸包');
   const groupDefs = [
-    { key:'Background', re:/_Background[^/]*\.ca\/main\.caml$/i },
-    { key:'Floating', re:/_Floating[^/]*\.ca\/main\.caml$/i },
-    { key:'Foreground', re:/_Foreground[^/]*\.ca\/main\.caml$/i }
+    { key:'Background', re:/_Background[^/]*\.ca\/(main|scene)\.caml$/i },
+    { key:'Floating', re:/_Floating[^/]*\.ca\/(main|scene)\.caml$/i },
+    { key:'Foreground', re:/_Foreground[^/]*\.ca\/(main|scene)\.caml$/i }
   ];
   // 按 .wallpaper 目录分组：一张壁纸 = 一组 Background/Floating/Foreground。
   // 原机容器整包里有 4 张壁纸，以前只取第一张，这里全解析出来让用户选。
@@ -963,13 +1055,45 @@ async function importPosterKitTendies(file) {
   const wallpapers = [];
   for (const [key, paths] of wpMap) {
     const groups = [];
-    for (const def of groupDefs) {
-      const path = paths.find(p => def.re.test(p));
-      if (!path) continue;
+    const used = new Set();
+    const loadGroup = async (path, role) => {
       const xml = await zip.file(path).async('string');
       const caDir = path.slice(0, path.lastIndexOf('/'));
-      const layers = parseCAMLDocument(xml, def.key, caDir);
-      groups.push({ name:def.key, path, layers });
+      const layers = parseCAMLDocument(xml, role, caDir);
+      groups.push({ name: role, path, layers });
+      used.add(path);
+    };
+    // 先按名字匹配（Background/Floating/Foreground）。
+    for (const def of groupDefs) {
+      const path = paths.find(p => def.re.test(p));
+      if (!path || used.has(path)) continue;
+      await loadGroup(path, def.key);
+    }
+    // 剩下的按 Wallpaper.plist 认角色（Wallive 格式：s2/s3/s4 这种名字，名字里看不出角色）。
+    const rest = paths.filter(p => !used.has(p));
+    if (rest.length) {
+      const widx = rest[0].indexOf('.wallpaper/');
+      const roles = widx >= 0 ? await readWallpaperRoles(zip, rest[0].slice(0, widx + '.wallpaper/'.length)) : null;
+      if (roles) {
+        for (const role of ['Background', 'Floating', 'Foreground']) {
+          const caName = roles[role];
+          if (!caName) continue;
+          const path = rest.find(p => p.split('/').slice(-2, -1)[0] === caName);
+          if (!path || used.has(path)) continue;
+          await loadGroup(path, role);
+        }
+      }
+      // 还剩的：Clownfish_ 开头当 Floating，其他先补 Background、再补 Foreground，兜底别直接丢了。
+      for (const path of rest) {
+        if (used.has(path)) continue;
+        const caFolder = path.split('/').slice(-2, -1)[0] || '';
+        let role = null;
+        if (/^Clownfish_/i.test(caFolder)) role = 'Floating';
+        else if (!groups.some(g => g.name === 'Background')) role = 'Background';
+        else if (!groups.some(g => g.name === 'Foreground')) role = 'Foreground';
+        else continue;
+        await loadGroup(path, role);
+      }
     }
     const layerCount = groups.reduce((n,g)=>n+g.layers.length,0);
     if (!layerCount) continue;
