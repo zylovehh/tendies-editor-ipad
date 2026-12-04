@@ -59,7 +59,7 @@ struct RemoteVersion: Decodable {
     let url: String
 }
 
- /// version.json 整份的结构，只取 editor 这一节和顶层的 url。
+  /// version.json 整份的结构，只取 editor 这一节和顶层的 url。
 private struct VersionFile: Decodable {
     struct Section: Decodable {
         let tag: String
