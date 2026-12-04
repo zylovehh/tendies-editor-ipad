@@ -59,7 +59,7 @@ struct RemoteVersion: Decodable {
     let url: String
 }
 
-/// version.json 整份的结构，只取 editor 这一节和顶层的 url。
+ /// version.json 整份的结构，只取 editor 这一节和顶层的 url。
 private struct VersionFile: Decodable {
     struct Section: Decodable {
         let tag: String
@@ -72,8 +72,8 @@ private struct VersionFile: Decodable {
 enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 发新版时这里和 version.json 一起 +0.1，不然新版装上还会弹“有新版本”。
-    static let localTag = "V1.10.1"
-    static let localNumber = 1.101
+    static let localTag = "V1.10.2"
+    static let localNumber = 1.102
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
