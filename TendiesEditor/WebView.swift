@@ -14,7 +14,7 @@ import Combine
 // 2. 导出下载（旧路径，保留）：WKWebView 默认不支持 blob 下载，不拦截就会悄悄失败。
 //    下面用 WKNavigationDelegate + WKDownloadDelegate 接管：未知 MIME 类型走
 //    .download，下载完成存到临时目录，再弹系统分享单（UIActivityViewController），
-//    用户可存到“文件”、隔空投送、或直接用 Pocket Poster / Nugget 打开。
+//    用户可存到“文件”、隔空投送、或直接用壁纸匣打开。
 //    网页内原有导出逻辑（JSZip 打包 .tendies、生成 blob、触发下载）原样保留，
 //    这里只是把浏览器做不了的那一步在原生层补上，不是假按钮。
 // 3. 导出消息桥（新路径，tendiesExport）：网页侧导出后会尝试
