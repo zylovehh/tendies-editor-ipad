@@ -29,8 +29,11 @@ import Combine
 //    WKWebView 的滚动视图不拦截画布手势；UIRequiresFullScreen = true
 //    已在 Info.plist 里打开，避免 iPad 分屏 / Slide Over 把三栏压窄，
 //    也避免系统边缘手势和编辑器拖动抢手势。右侧检查器自身的滚动仍正常。
+// 5. 检查更新桥（tendiesUpdate）：网页设置页点“检查更新”时走这里，
+//    原生拉 version.json 比 editor 那节，三态回话；有新版时原生直接弹居中弹窗。
 struct WebView: UIViewRepresentable {
     @ObservedObject var incomingFile: IncomingFileStore
+    @ObservedObject var updateStore: UpdateCheckStore
 
     func makeUIView(context: Context) -> WKWebView {
         // 装好 App 先在本地文件夹里生成储存结构：Projects 目录 + meta/projects.json（空数组），
@@ -64,6 +67,7 @@ struct WebView: UIViewRepresentable {
         // 网页侧按这个名字找，拼写差一个字母网页就会判定桥不存在而走回退路。
         config.userContentController.add(context.coordinator, name: "tendiesExport")
         config.userContentController.add(context.coordinator, name: "tendiesLocal")
+        config.userContentController.add(context.coordinator, name: "tendiesUpdate")
 
         // cap 协议必须在 WKWebView 创建前注册：WKWebView 创建时拷贝配置，
         // 创建后再往 config 里加 handler 对已建好的 webView 不生效，cap:// 请求
@@ -106,7 +110,7 @@ struct WebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(incomingFile: incomingFile)
+        Coordinator(incomingFile: incomingFile, updateStore: updateStore)
     }
 
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
@@ -118,11 +122,13 @@ struct WebView: UIViewRepresentable {
         // 网页侧导入成功会自己跳到 /editor/{新项目号}，失败会弹中文提示。
         weak var hostWebView: WKWebView?
         let incomingFile: IncomingFileStore
+        let updateStore: UpdateCheckStore
         private var cancellables = Set<AnyCancellable>()
         private var observingIncomingFile = false
 
-        init(incomingFile: IncomingFileStore) {
+        init(incomingFile: IncomingFileStore, updateStore: UpdateCheckStore) {
             self.incomingFile = incomingFile
+            self.updateStore = updateStore
             super.init()
         }
 
@@ -490,8 +496,53 @@ struct WebView: UIViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 if message.name == "tendiesLocal" {
                     self?.handleTendiesLocal(message.body, webView: message.webView)
+                } else if message.name == "tendiesUpdate" {
+                    self?.handleTendiesUpdate(message.body, webView: message.webView)
                 } else {
                     self?.handleTendiesExport(message.body)
+                }
+            }
+        }
+
+        // MARK: - 检查更新桥（tendiesUpdate）：网页设置页点“检查更新”时走这里
+        // 网页发 {id, action}，action 是 "check" 或 "localVersion"；
+        // 原生用 window.__tendiesUpdateResolve(id, json) 回话，
+        // json 是字符串：{"status":"available"|"upToDate"|"failed","localTag":"V1.11.0","remoteTag":"V1.12.0"}。
+        // 有新版时查完直接把居中弹窗弹出来（和启动自动查同一张），网页侧只显示状态行。
+        private func replyUpdate(webView: WKWebView?, id: String, json: String) {
+            guard let webView = webView else { return }
+            let safeId = id.replacingOccurrences(of: "'", with: "")
+            webView.evaluateJavaScript("window.__tendiesUpdateResolve && window.__tendiesUpdateResolve('\(safeId)', '\(jsStringEscaped(json))')", completionHandler: nil)
+        }
+
+        private func handleTendiesUpdate(_ body: Any, webView: WKWebView?) {
+            guard let dict = body as? [String: Any],
+                  let id = dict["id"] as? String,
+                  let action = dict["action"] as? String else { return }
+            if action == "localVersion" {
+                let json = "{\"status\":\"localVersion\",\"localTag\":\"\(UpdateChecker.localTag)\"}"
+                replyUpdate(webView: webView, id: id, json: json)
+                return
+            }
+            guard action == "check" else { return }
+            // 查更新走 App 和启动自动查共用的 store：有新版时 store.remote 一挂上，弹窗就弹出来。
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await self.updateStore.check()
+                let status: String
+                var remoteTag = ""
+                switch result {
+                case .available(let remote):
+                    status = "available"
+                    remoteTag = remote.tag
+                case .upToDate:
+                    status = "upToDate"
+                case .failed:
+                    status = "failed"
+                }
+                let json = "{\"status\":\"\(status)\",\"localTag\":\"\(UpdateChecker.localTag)\",\"remoteTag\":\"\(remoteTag)\"}"
+                DispatchQueue.main.async { [weak self] in
+                    self?.replyUpdate(webView: webView, id: id, json: json)
                 }
             }
         }
