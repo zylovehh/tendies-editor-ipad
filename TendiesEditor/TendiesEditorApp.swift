@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // App 入口：整个界面就是一个全屏 WKWebView，见 WebView.swift。
 // 之前用 GeometryReader + .frame(geo) 会在启动时按竖屏尺寸定住，导致横屏后右侧留黑条。
@@ -31,39 +32,64 @@ final class IncomingFileStore: ObservableObject {
 @main
 struct TendiesEditorApp: App {
     @StateObject private var incomingFile = IncomingFileStore()
-    // 检查更新用的远端版本号：打开 App 就拉 version.json 比一次，有新版弹提示框。
-    @State private var remoteVersion: RemoteVersion?
+    // 检查更新：启动自动查和网页设置页手动查共用同一个 store（见 WebView.swift 的 tendiesUpdate 桥）。
+    @StateObject private var updateStore = UpdateCheckStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            WebView(incomingFile: incomingFile)
+            WebView(incomingFile: incomingFile, updateStore: updateStore)
                 .ignoresSafeArea(.all, edges: .all)
                 .onOpenURL { url in
                     incomingFile.handleIncomingURL(url)
                 }
                 .task {
-                    remoteVersion = await UpdateChecker.checkForUpdate()
+                    // 打开 App 就拉 version.json 比一次，有新版弹提示框。
+                    // 没连上不打扰，只记下来，回前台再试一次。
+                    _ = await updateStore.check()
                 }
-                .updateAlert(remote: $remoteVersion)
+                .onChange(of: scenePhase) { newPhase in
+                    // 上次查更新没连上才重试：弹过提示框的不再打扰。
+                    guard newPhase == .active, updateStore.lastCheckFailed else { return }
+                    Task { _ = await updateStore.check() }
+                }
+                .overlay {
+                    if let remote = updateStore.remote {
+                        CenteredUpdatePopup(remote: remote) {
+                            updateStore.remote = nil
+                        }
+                    }
+                }
         }
     }
 }
 
-// ---- 检查更新（原 UpdateChecker.swift 并进来：新文件不进工程会编不到） ----
+// ---- 检查更新（照壁纸匣的做法：三态结果 + 居中弹窗 + 直下 IPA 再分享） ----
+// 原 UpdateChecker.swift 并进来：新文件不进工程会编不到。
+/// 查更新的结果：有新版 / 已是最新 / 没连上（几条线路都拉不到 version.json）。
+enum UpdateCheckResult {
+    case available(RemoteVersion)
+    case upToDate
+    case failed
+}
+
 /// 远端 version.json 的结构（放在下载页 docs/version.json 里）。
 /// 顶层是壁纸匣那份，各 App 的号分节放：viewer / installer / editor。
-/// 提示框要的就三个值：版本号、数字、下载页地址。
+/// 提示框要的就四个值：版本号、数字、下载页地址、安装包直链（editor.ipa，可选）。
 struct RemoteVersion: Decodable {
     let tag: String
     let number: Double
     let url: String
+    /// 未签名 IPA 直链（version.json 里 editor.ipa）；没有就不出直下按钮，改出“去下载页”。
+    let ipa: String?
 }
 
-  /// version.json 整份的结构，只取 editor 这一节和顶层的 url。
+/// version.json 整份的结构，只取 editor 这一节和顶层的 url。
 private struct VersionFile: Decodable {
     struct Section: Decodable {
         let tag: String
         let number: Double
+        let ipa: String?
     }
     let editor: Section?
     let url: String?
@@ -72,59 +98,235 @@ private struct VersionFile: Decodable {
 enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 发新版时这里和 version.json 一起 +0.1，不然新版装上还会弹“有新版本”。
-    static let localTag = "V1.11.0"
-    static let localNumber = 1.110
+    static let localTag = "V1.12.0"
+    static let localNumber = 1.120
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
     /// 点“去下载”跳去的下载页。
     static let downloadPageURL = URL(string: "https://zylovehh.github.io/win97/")!
+    /// version.json 的两个地址都拉同一份：下载页直链在前、原站直链在后，一条通了就行。
+    static var versionURLs: [String] {
+        [
+            "https://zylovehh.github.io/win97/version.json",
+            "https://raw.githubusercontent.com/zylovehh/win97/main/docs/version.json",
+        ]
+    }
 
-    /// 拉 version.json，比版本号。有新版就回传远端信息，没有新版回传 nil。
-    /// 拉不到（没网、文件没了）就当没新版，不报错、不打扰。
-    static func checkForUpdate() async -> RemoteVersion? {
-        do {
-            let (data, _) = try await URLSession.shared.data(from: versionURL)
-            let file = try JSONDecoder().decode(VersionFile.self, from: data)
-            guard let section = file.editor else { return nil }
-            if section.number > localNumber {
-                return RemoteVersion(tag: section.tag, number: section.number, url: file.url ?? downloadPageURL.absoluteString)
+    /// 版本号转整数码：1.120→1120。Double 直接比会出浮点误差，先 round 再比整数码就没这个毛病。
+    static func versionCode(_ number: Double) -> Int { Int(round(number * 1000)) }
+
+    /// 拉 version.json，比版本号。几条线路都拉不到就报 failed（调用方决定要不要提示）。
+    /// 每条线路 15 秒超时 + 时间戳破缓存（不然 CDN 缓存的旧 version.json 会让新版查不出来）。
+    static func checkForUpdate() async -> UpdateCheckResult {
+        for urlString in versionURLs {
+            guard var components = URLComponents(string: urlString) else { continue }
+            components.queryItems = [URLQueryItem(name: "ts", value: String(Int(Date().timeIntervalSince1970)))]
+            guard let url = components.url else { continue }
+            do {
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                request.timeoutInterval = 15
+                let (data, _) = try await URLSession.shared.data(for: request)
+                let file = try JSONDecoder().decode(VersionFile.self, from: data)
+                guard let section = file.editor else { return .upToDate }
+                if versionCode(section.number) > versionCode(localNumber) {
+                    return .available(RemoteVersion(tag: section.tag, number: section.number, url: file.url ?? downloadPageURL.absoluteString, ipa: section.ipa))
+                }
+                return .upToDate
+            } catch {
+                continue
             }
-            return nil
-        } catch {
-            return nil
+        }
+        return .failed
+    }
+}
+
+/// 检查更新的状态：App 启动自动查和网页设置页手动查共用。
+/// 有新版时 remote 有值，App 上层的居中弹窗就弹出来；没新版 / 没连上时 remote 是 nil。
+@MainActor
+final class UpdateCheckStore: ObservableObject {
+    @Published var remote: RemoteVersion?
+    /// 上次查更新没连上时记下来，回前台再试一次（只在失败后重试，弹过提示框的不再打扰）。
+    private(set) var lastCheckFailed = false
+
+    /// 查一次：有新版就把 remote 挂上（弹窗跟着弹），回传三态结果给调用方。
+    /// 没连上时不弹东西、不谎报“已经是最新版了”，只记 flag。
+    @discardableResult
+    func check() async -> UpdateCheckResult {
+        switch await UpdateChecker.checkForUpdate() {
+        case .available(let remote):
+            self.remote = remote
+            lastCheckFailed = false
+            return .available(remote)
+        case .upToDate:
+            lastCheckFailed = false
+            return .upToDate
+        case .failed:
+            lastCheckFailed = true
+            return .failed
         }
     }
 }
 
-/// 更新提示框：有新版时弹出来，点“去下载”跳下载页，点“以后再说”关掉。
-struct UpdateAlertModifier: ViewModifier {
-    @Binding var remote: RemoteVersion?
-    @Environment(\.openURL) private var openURL
+/// 检查更新弹窗（照壁纸匣的居中弹窗）：当前/最新两行卡片 + 下载按钮，
+/// 像系统弹窗那样居中显示（不是从底部滑上来的 sheet）。
+/// 有安装包直链（version.json 里 editor.ipa）就直接把未签名 IPA 下到手机里、再弹分享去签名工具装；
+/// 没有就出“去下载页”，跳下载页拿新包。
+struct CenteredUpdatePopup: View {
+    let remote: RemoteVersion
+    let onClose: () -> Void
 
-    func body(content: Content) -> some View {
-        content
-            .alert("有新版本", isPresented: Binding(
-                get: { remote != nil },
-                set: { if !$0 { remote = nil } }
-            )) {
-                Button("去下载") {
-                    if let url = URL(string: remote?.url ?? UpdateChecker.downloadPageURL.absoluteString) {
-                        openURL(url)
-                    }
-                    remote = nil
-                }
-                Button("以后再说", role: .cancel) {
-                    remote = nil
-                }
-            } message: {
-                Text("新版本 \(remote?.tag ?? "") 已发布，点“去下载”到下载页拿新包，再用 AltStore / SideStore 装一次。")
-            }
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.5)
+                .ignoresSafeArea()
+                .onTapGesture { onClose() }
+            EditorUpdateSheet(remote: remote, onClose: onClose)
+                .frame(maxWidth: 420, maxHeight: 560)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .shadow(radius: 24)
+        }
+        .ignoresSafeArea()
     }
 }
 
-extension View {
-    func updateAlert(remote: Binding<RemoteVersion?>) -> some View {
-        modifier(UpdateAlertModifier(remote: remote))
+struct EditorUpdateSheet: View {
+    @State private var remote: RemoteVersion
+    /// 点“关闭”时调（居中弹窗里 dismiss 不管用，得靠这个关）。
+    let onClose: () -> Void
+    /// 下好的 IPA 文件（下完才有值，有了就弹分享）。
+    @State private var downloadedIPA: URL?
+    @State private var downloading = false
+    @State private var downloadError: String?
+    @Environment(\.openURL) private var openURL
+
+    init(remote: RemoteVersion, onClose: @escaping () -> Void) {
+        _remote = State(initialValue: remote)
+        self.onClose = onClose
     }
+
+    /// 最新版本那行：“壁纸坊 V1.12.0”。
+    private var latestVersionText: String {
+        "壁纸坊 \(remote.tag)"
+    }
+
+    /// 安装包直链（version.json 里 editor.ipa）；没有就下不了，改去下载页。
+    private var ipaURL: URL? {
+        guard let ipa = remote.ipa, let url = URL(string: ipa) else { return nil }
+        return url
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("检查更新").font(.headline)
+                    Spacer()
+                    Button("关闭") { onClose() }
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                // 版本卡：当前 / 最新两行。
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("当前版本").foregroundStyle(.secondary)
+                        Spacer()
+                        Text("壁纸坊 \(UpdateChecker.localTag)")
+                    }
+                    Divider().background(.white.opacity(0.1))
+                    HStack {
+                        Text("最新版本").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(latestVersionText)
+                    }
+                }
+                .padding()
+                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.1), lineWidth: 1))
+                // 下载：有直链就直下 IPA 再分享，没有就去下载页。
+                HStack {
+                    Spacer()
+                    if ipaURL != nil {
+                        Button {
+                            Task { await downloadAndShare() }
+                        } label: {
+                            Label(downloading ? "正在下载…” : "保存或分享安装包",
+                                  systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(downloading)
+                    } else {
+                        Button("去下载页") {
+                            openURL(UpdateChecker.downloadPageURL)
+                            onClose()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Spacer()
+                }
+                if ipaURL == nil {
+                    Text("安装包直链还没发布，先去下载页拿新包。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("下的是未签名 IPA，保存或分享到签名工具里，签好再装。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let downloadError {
+                    Text(downloadError).font(.caption).foregroundStyle(.red)
+                }
+            }
+            .padding()
+        }
+        .background(Color(.systemBackground))
+        .sheet(isPresented: Binding(
+            get: { downloadedIPA != nil },
+            set: { if !$0 { downloadedIPA = nil } }
+        )) {
+            if let file = downloadedIPA {
+                UpdateShareSheet(fileURL: file)
+            }
+        }
+    }
+
+    /// 按 version.json 里的安装包直链把未签名 IPA 下到手机本地，
+    /// 下完弹系统分享（保存或分享到签名工具里）。
+    private func downloadAndShare() async {
+        guard let url = ipaURL else { return }
+        downloading = true
+        downloadError = nil
+        defer { downloading = false }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("TendiesEditor-\(remote.tag)-unsigned.ipa")
+            try data.write(to: dest, options: .atomic)
+            downloadedIPA = dest
+        } catch {
+            downloadError = "安装包没下下来：\(error.localizedDescription)，稍后再试。"
+        }
+    }
+}
+
+/// 系统分享（UIActivityViewController；iPad 上锚在主窗口中央，免得没锚点闪退）。
+private struct UpdateShareSheet: UIViewControllerRepresentable {
+    let fileURL: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            let keyWindow = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first { $0.isKeyWindow }
+            if let window = keyWindow {
+                popover.sourceView = window.rootViewController?.view
+                popover.sourceRect = CGRect(
+                    x: window.bounds.midX, y: window.bounds.midY,
+                    width: 0, height: 0
+                )
+            }
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
