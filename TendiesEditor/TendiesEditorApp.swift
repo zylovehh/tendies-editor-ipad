@@ -249,7 +249,7 @@ struct EditorUpdateSheet: View {
                         Button {
                             Task { await downloadAndShare() }
                         } label: {
-                            Label(downloading ? "正在下载…” : "保存或分享安装包",
+                            Label(downloading ? "正在下载…" : "保存或分享安装包",
                                   systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
