@@ -1,0 +1,329 @@
+import { CAEmitterCell } from "@/components/editor/emitter/emitter";
+import { Filter } from "../filters";
+
+export type Vec2 = { x: number; y: number };
+export type Size = { w: number; h: number };
+
+export type CAProject = {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  background?: string;
+  // Flip Geometry for the root layer (0 = bottom-left origin, 1 = top-left origin)
+  geometryFlipped?: 0 | 1;
+};
+
+
+export type LayerBase = {
+  id: string;
+  name: string;
+  children?: AnyLayer[];
+  position: Vec2;
+  zPosition?: number;
+  size: Size;
+  scale?: number;
+  // 内容图像素倍率（contentsScale）：图层内容图的像素是点尺寸的几倍。
+  // 视频帧清晰度：标准 1 倍存画布像素、高清 3 倍存 3 倍像素；导出时写进 CAML
+  //（关羽包同款：视频图层 bounds 390×844 点、帧图 1170×2532、contentsScale=3），
+  // 系统按这个倍率取图，3 倍帧才不会被当成 1 倍图。没有就不写（老行为）。
+  contentsScale?: number;
+  speed?: number;
+  // 图层本地时间偏移（秒）：Core Animation 里 timeOffset 会让这层
+  // 及其子树的动画按这个时间点定格/ scrub。Wallive 包靠切状态时
+  // 动画 timeOffset（比如锁屏 1 → 解锁 2）来推开箱动作；平时没有就不用。
+  timeOffset?: number;
+  // 图层默认动作（<actions>）：timeOffset 被改时播哪条动画。
+  // 一键开花的时间轴（bloomTimeline/skyTimeline）靠它：解锁切状态改
+  // timeOffset 0→2，靠这条 CABasicAnimation 在 2 秒里刷过去；
+  // 没有它，状态一切 timeOffset 就瞬间跳变、开花没有过程。
+  actions?: LayerAction[];
+  opacity?: number;
+  rotation?: number;
+  rotationX?: number;
+  rotationY?: number;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  cornerRadius?: number;
+  visible?: boolean;
+  // Anchor point in unit coordinates (0..1). Default is { x: 0.5, y: 0.5 }.
+  anchorPoint?: { x: number; y: number };
+  // Flip Geometry for this layer and its sublayers (0 = bottom-left origin, 1 = top-left origin)
+  geometryFlipped?: 0 | 1;
+  // Clip contents for sublayers to this layer's bounds (0 = off, 1 = on)
+  masksToBounds?: 0 | 1;
+  // 一滑就透明：打开后，这层及其子图层的不透明度 scrub 改成时间轴一开始就掉完
+  //（keyTimes [0, 秒数/动画时长]、值 [1, 0]），手指刚一动就透明，
+  // 回锁到最后同样长的时间才重新出现；关掉恢复原来的关键帧。
+  // 9143 瞬间透明版同款做法，编辑器里点一下就能设，不用手工打包。
+  instantFade?: boolean;
+  // 一滑就透明的透明时长（秒），默认 0.1；回锁重新出现的时间跟着它走。
+  instantFadeSeconds?: number;
+  // 一滑就透明给这层补的时间轴（这层不在 morphTimeline 这类时间轴里时才加）：
+  // 打开时把这层改成 speed 0 + timeOffset 0 的时间轴，解锁 scrub 才推得动
+  // 它自己的不透明度动画；关掉时按下面那份原件恢复。
+  instantFadeTimelineAdded?: boolean;
+  // 补时间轴之前这层原来的 speed/timeOffset/actions，关掉时恢复。
+  // 导出时不写（序列化只读已知字段），项目里跟着图层一起存。
+  instantFadeOrigTimeline?: {
+    speed?: number;
+    timeOffset?: number;
+    actions?: LayerAction[];
+  };
+  animations?: Animations;
+  blendMode?: string;
+  filters?: Filter[];
+};
+
+export type BasicLayer = LayerBase & {
+  type: 'basic';
+};
+
+export type ImageLayer = LayerBase & {
+  type: 'image';
+  src: string;
+  fit?: 'cover' | 'contain' | 'fill' | 'none';
+  // iPad 版图片（双尺寸导出用）：只存文件名，跟 src 一样存在共享 assets/ 里；
+  // 填了它，导出时会多出一套 iPad 尺寸（820×1180）的版本，用这张图。
+  ipadSrc?: string;
+  // 多尺寸壁纸 v1：每套尺寸一张图的图槽，按尺寸 id 存文件名（见 lib/dual-size-export 的 VariantId）；
+  // 哪套没填就自动用手机那张图。老的 ipadSrc 继续认，就是 iPad 竖屏那套。
+  variantSrc?: Partial<Record<string, string>>;
+};
+
+export type TextLayer = LayerBase & {
+  type: 'text';
+  text: string;
+  fontFamily?: string;
+  fontSize?: number;
+  color?: string;
+  // Horizontal alignment. Backwards-compatible with prior implementation.
+  align?: 'left' | 'center' | 'right' | 'justified';
+  // When 1, text is wrapped within the bounds width. When 0, no wrapping.
+  wrapped?: 0 | 1;
+};
+
+export type ShapeKind = 'rect' | 'circle' | 'rounded-rect';
+export type ShapeLayer = LayerBase & {
+  type: 'shape';
+  shape: ShapeKind;
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  radius?: number;
+};
+
+export enum SyncStateFrameMode {
+  BEGINNING = 'beginning',
+  END = 'end'
+}
+export type VideoLayer = LayerBase & {
+  type: 'video';
+  frameCount: number;
+  fps?: number;
+  duration?: number;
+  autoReverses?: boolean;
+  framePrefix?: string;
+  frameExtension?: string;
+  calculationMode?: 'linear' | 'discrete';
+  currentFrameIndex?: number;
+  syncWWithState?: boolean;
+  syncStateFrameMode?: {
+    Locked?: SyncStateFrameMode;
+    Unlock?: SyncStateFrameMode;
+    Sleep?: SyncStateFrameMode;
+  };
+};
+
+export type EmitterLayer = LayerBase & {
+  type: 'emitter';
+  emitterPosition: Vec2;
+  emitterSize: Size;
+  emitterShape: 'point' | 'line' | 'rectangle' | 'cuboid' | 'circle' | 'sphere';
+  emitterMode: 'volume' | 'outline' | 'surface';
+  emitterCells: CAEmitterCell[];
+  renderMode: 'unordered' | 'additive';
+};
+
+export type TransformLayer = LayerBase & {
+  type: 'transform';
+  perspective?: number;
+};
+
+export type GradientColor = {
+  color: string;
+  opacity: number;
+};
+
+export type GradientLayer = LayerBase & {
+  type: 'gradient';
+  gradientType: 'axial' | 'radial' | 'conic';
+  startPoint: { x: number; y: number };
+  endPoint: { x: number; y: number };
+  colors: GradientColor[];
+};
+
+export type ReplicatorLayer = LayerBase & {
+  type: 'replicator';
+  instanceCount?: number;
+  instanceTranslation?: { x: number; y: number; z: number };
+  instanceRotation?: number;
+  instanceDelay?: number;
+  perspective?: number;
+};
+
+export type LiquidGlassLayer = LayerBase & {
+  type: 'liquidGlass';
+};
+
+export type AnyLayer =
+  BasicLayer |
+  ImageLayer |
+  TextLayer |
+  ShapeLayer |
+  VideoLayer |
+  GradientLayer |
+  EmitterLayer |
+  TransformLayer |
+  ReplicatorLayer |
+  LiquidGlassLayer;
+
+export type CAAsset = {
+  path: string;
+  data: Blob | ArrayBuffer | string;
+};
+
+export type CAStateOverride = {
+  targetId: string;
+  keyPath: string;
+  value: string | number;
+};
+
+export type CAStateOverrides = Record<string, CAStateOverride[]>;
+
+export type CAStateTransitionAnim = {
+  type: 'CASpringAnimation' | string;
+  damping?: number;
+  mass?: number;
+  stiffness?: number;
+  velocity?: number;
+  duration?: number;
+  fillMode?: string;
+  keyPath?: string;
+  // 切换动画播完摘不摘：1 = 播完摘掉、靠目标态的模型值留住（开花时间轴
+  // timeOffset 0→2 就靠它，摘掉后 timeOffset=2 留在 Unlock 态里）；
+  // 0 = 播完留着。不写时不输出（老行为不变）。
+  removedOnCompletion?: 0 | 1;
+  // 关键帧值（CAKeyframeAnimation 的 <values>，比如缩放 0.001→0.681）和时间点（<keyTimes>）。
+  // 之前解析时没读这部分，所以切换动画（兰叶花开那种开花、长大）播不出来。
+  values?: unknown[];
+  keyTimes?: number[];
+  // 基础动画（CABasicAnimation）的起止值，比如 timeOffset 从 1 到 2。
+  // 比奇堡的开箱就靠它：不读的话切锁屏/解锁时 timeOffset 永远算不出来。
+  fromValue?: number;
+  toValue?: number;
+};
+
+export type CAStateTransitionElement = {
+  targetId: string;
+  keyPath: string;
+  animation?: CAStateTransitionAnim;
+};
+export type CAStateTransition = {
+  fromState: string;
+  toState: string;
+  elements: CAStateTransitionElement[];
+};
+
+export type CAStateTransitions = CAStateTransition[];
+
+export type GyroParallaxDictionary = {
+  axis: 'x' | 'y';
+  image: string; // always null
+  keyPath: KeyPath;
+  layerName: string;
+  mapMaxTo: number;
+  mapMinTo: number;
+  title: string;
+  view: string;
+};
+
+export type CAProjectBundle = {
+  project: CAProject;
+  root: AnyLayer;
+  assets?: Record<string, CAAsset>;
+  states?: string[];
+  stateOverrides?: CAStateOverrides;
+  stateTransitions?: CAStateTransitions;
+  wallpaperParallaxGroups?: GyroParallaxDictionary[];
+};
+
+export type KeyPath =
+  | 'position'
+  | 'position.x'
+  | 'position.y'
+  | 'transform.translation.x'
+  | 'transform.translation.y'
+  | 'transform.rotation.x'
+  | 'transform.rotation.y'
+  | 'transform.rotation.z'
+  | 'transform.scale'
+  | 'transform.scale.xy'
+  | 'opacity'
+  | 'bounds'
+  | 'anchorPoint.x'
+  | 'anchorPoint.y'
+  | 'colors'
+  | 'backgroundColor';
+
+export type Animations = Array<Animation>;
+
+export type CalculationMode = 'linear' | 'discrete';
+export type TimingFunction = 'linear' | 'easeIn' | 'easeOut' | 'easeInEaseOut';
+
+// 图层默认动作（序列化成 <actions> 下的子元素）：目前只用 timeOffset
+// 那一种（开花时间轴）。元素名就是 keyPath（和 9140 包里的写法一致）。
+export type LayerAction = {
+  type: 'CABasicAnimation';
+  keyPath: 'timeOffset';
+  duration: number;
+  fillMode?: string;
+  removedOnCompletion?: 0 | 1;
+};
+
+export type ColorsKeyframeValue = GradientColor[];
+
+export type Animation = {
+  enabled?: boolean;
+  keyPath: KeyPath;
+  autoreverses?: 0 | 1;
+  values?: Array<Vec2 | Size | number | string | ColorsKeyframeValue>;
+  keyTimes?: number[];
+  durationSeconds?: number;
+  infinite?: 0 | 1;
+  repeatDurationSeconds?: number;
+  speed?: number;
+  calculationMode?: CalculationMode;
+  timingFunction?: TimingFunction;
+  // 动画在父图层时间里的开始时间（秒）。有的包用它错开动画
+  //（比如 beginTime=1.84 的那层在时间轴 1.84 秒才开始）；
+  // 9138 的花苞是用 keyTimes 错开的，beginTime 都是 0。没写就是 0。
+  beginTimeSeconds?: number;
+  // 动画首尾之外的填充：'both' 表示开始前显示首帧、结束后留住末帧。
+  // 9138 的花苞 scrub 靠它在锁屏（时间轴 0）时显示缩放 0，缺了锁屏就开花。
+  fillMode?: string;
+  // 一滑就透明存的原始关键帧：打开开关时把原来的 keyTimes/values 存这里，
+  // 关掉时恢复。导出时不写（序列化只读已知字段），项目里跟着图层一起存。
+  instantFadeOrig?: {
+    keyTimes?: number[];
+    values?: Array<Vec2 | Size | number | string | ColorsKeyframeValue>;
+  };
+  // 一滑就透明补的不透明度动画：这层原来没有 opacity scrub 时补的，
+  // 关掉时删掉（只删补的这一条，不动原来就有的）。
+  instantFadeAdded?: boolean;
+  // 静止浮动预设动画标记（动画页里加的上下/左右循环）：导出时不写，
+  // 项目里跟着图层存，动画页靠它认出哪条是浮动、改方向/幅度/时长。
+  idleMotion?: boolean;
+};
