@@ -144,10 +144,11 @@ struct WebView: UIViewRepresentable {
                 .store(in: &cancellables)
         }
 
-        // 收到分享文件：直接发给当前页。单文件 index.html 已定义
-        // window.__nativeImportTendies 桥，不用再跳去 projects.html——
-        // 包里根本没有 projects.html，跳过去会 404、didFinish 不触发，
-        // 分享就一直没反应。桥没好时 deliverPendingImport 自己会重试。
+        // 收到分享文件：桥只在项目页定义。App 冷启动落在项目页没问题；
+        // 但用户正在编辑页里时分享进来，当前页没有桥，以前重试 5 秒就放弃
+        // 报错，分享的文件不显示。现在桥不在就先回项目页，等页面加载完
+        // didFinish 再发；桥在就直接发。
+        private var navigatedForImport = false
         private func requestDeliverPendingImport() {
             deliverPendingImport()
         }
@@ -165,9 +166,11 @@ struct WebView: UIViewRepresentable {
             deliverPendingImport()
         }
 
-        // 发给网页前先确认桥已定义（React 还没挂载完时桥不存在）。
-        // 没定义就隔 0.5 秒重试，最多约 5 秒；超时则清掉待导入并提示用户
-        // 去编辑器里手动导入，避免文件悄悄丢了用户却不知道。
+        // 发给网页前先确认桥已定义（React 还没挂载完时桥不存在，
+        // 或当前在编辑页桥根本不在这一页）。
+        // 桥不在且还没回过项目页：先跳 cap://app/projects.html，
+        // 等 didFinish 再发。桥没好就隔 0.5 秒重试，最多约 30 秒
+        // （冷启动大包页面挂载慢，5 秒不够）；超时才清掉并提示手动导入。
         private func deliverPendingImport(attempt: Int = 0) {
             guard let hostWebView = hostWebView, let pending = incomingFile.pending else { return }
             hostWebView.evaluateJavaScript("typeof window.__nativeImportTendies === 'function'") { [weak self] result, _ in
@@ -176,23 +179,66 @@ struct WebView: UIViewRepresentable {
                 if isReady {
                     // 先清掉 pending，免得重试时重复导入出两个项目。
                     self.incomingFile.pending = nil
-                    let base64 = pending.data.base64EncodedString()
-                    // base64 只含 A-Za-z0-9+/=，单引号里是安全的；文件名要转义。
-                    let safeFilename = pending.filename
-                        .replacingOccurrences(of: "\\", with: "\\\\")
-                        .replacingOccurrences(of: "'", with: "\\'")
-                    let js = "window.__nativeImportTendies('\(base64)', '\(safeFilename)')"
-                    hostWebView.evaluateJavaScript(js, completionHandler: nil)
-                } else if attempt < 10 {
+                    self.navigatedForImport = false
+                    self.sendImportInChunks(pending, to: hostWebView)
+                } else if !self.navigatedForImport,
+                          hostWebView.url?.path.contains("projects") != true,
+                          let url = URL(string: "cap://app/projects.html") {
+                    // 当前页没有桥（多半在编辑页）：回项目页，didFinish 后再发。
+                    self.navigatedForImport = true
+                    hostWebView.load(URLRequest(url: url))
+                } else if attempt < 60 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                         guard self?.incomingFile.pending != nil else { return }
                         self?.deliverPendingImport(attempt: attempt + 1)
                     }
                 } else {
                     self.incomingFile.pending = nil
+                    self.navigatedForImport = false
                     self.showBridgeError("没有收到分享的文件，请在编辑器里点“导入 .tendies”重新选一次。")
                 }
             }
+        }
+
+        // 文件分块发给网页：整包 base64 一次塞进 evaluateJavaScript，
+        // 大包（十几 MB）拼出的 JS 有几十 MB，WKWebView 会悄悄失败、
+        // completion 又没人看，分享进来就没反应。现在 256KB 一块
+        // 依次追加到 window.__nativeImportParts，最后一块拼起来调桥；
+        // 任何一块失败都弹提示，不再静默丢。
+        private func sendImportInChunks(_ pending: IncomingFileStore.PendingImport, to webView: WKWebView) {
+            let base64 = pending.data.base64EncodedString()
+            // base64 只含 A-Za-z0-9+/=，单引号里是安全的；文件名要转义。
+            let safeFilename = pending.filename
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let chunkSize = 256 * 1024
+            var chunks: [String] = []
+            var index = base64.startIndex
+            while index < base64.endIndex {
+                let next = base64.index(index, offsetBy: chunkSize, limitedBy: base64.endIndex) ?? base64.endIndex
+                chunks.append(String(base64[index..<next]))
+                index = next
+            }
+            func sendNext(_ i: Int) {
+                let js: String
+                if i < chunks.count {
+                    js = i == 0
+                        ? "window.__nativeImportParts=['\(chunks[i])']"
+                        : "window.__nativeImportParts.push('\(chunks[i])')"
+                } else {
+                    js = "window.__nativeImportTendies(window.__nativeImportParts.join(''), '\(safeFilename)');window.__nativeImportParts=[]"
+                }
+                webView.evaluateJavaScript(js) { [weak self] _, error in
+                    if error != nil {
+                        self?.showBridgeError("分享的文件没传进编辑器，请在编辑器里点“导入 .tendies”重新选一次。")
+                        return
+                    }
+                    if i < chunks.count { sendNext(i + 1) }
+                }
+            }
+            sendNext(0)
         }
 
         // MARK: - cap:// 本地协议：把静态导出文件从 Bundle 里喂给 WKWebView

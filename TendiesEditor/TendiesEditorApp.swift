@@ -18,8 +18,13 @@ final class IncomingFileStore: ObservableObject {
 
     func handleIncomingURL(_ url: URL) {
         guard url.pathExtension.lowercased() == "tendies" else { return }
-        guard url.startAccessingSecurityScopedResource() else { return }
-        defer { url.stopAccessingSecurityScopedResource() }
+        // 分享进来的文件有两种：原地打开（安全范围，要 startAccessing 才读得到）
+        // 和系统拷进沙盒 Inbox 的副本（不是安全范围，startAccessing 回 false
+        // 但文件照样能读）。以前 startAccessing 回 false 就直接 return，
+        // Inbox 副本那条路分享进来被静默丢掉，App 打开了却什么都不显示。
+        // 现在两种都试着读，读不到才放弃。
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
         let filename = url.lastPathComponent.isEmpty ? "wallpaper.tendies" : url.lastPathComponent
         // 主线程改 @Published，避免后台线程改 UI 状态。
@@ -97,9 +102,10 @@ private struct VersionFile: Decodable {
 
 enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
-    /// 发新版时这里和 version.json 一起 +0.1，不然新版装上还会弹“有新版本”。
-    static let localTag = "V1.12.16"
-    static let localNumber = 1.1216
+    /// 版本号换 V1.1.0 起新纪元：localNumber 是单独递增的比大小编码（1.123），
+    /// 不能按 V1.1.0 写 1.10，不然比旧版 1.1216 小、旧版查不出新版。以后每版 +0.001。
+    static let localTag = "V1.1.0"
+    static let localNumber = 1.123
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
