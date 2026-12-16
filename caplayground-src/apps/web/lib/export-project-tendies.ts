@@ -107,11 +107,42 @@ async function buildExportCa(
   return { mainCaml, indexXml, assetManifest, assets };
 }
 
-// 把一个本机项目导成 .tendies 包（Blob）。默认加密，明文导出传 { plaintext: true }。
-export async function buildProjectTendiesBlob(
+// 原样直通导出：读回导入时存下的原包字节（original.tendies），只做打标和 UUID 换新，
+// 场景数据一字不动。原包丢失（老项目、导入时没存下）返回 null，调用方回退重建链路。
+export async function buildPassthroughTendiesBlob(
   projectId: string,
   opts?: { plaintext?: boolean }
+): Promise<Blob | null> {
+  const originalBytes = await nsLoadBytesIfExists(projectId, "original.tendies");
+  if (!originalBytes || originalBytes.byteLength === 0) return null;
+  const { maybeDecryptWallive1, encryptWallive1 } = await import("@/lib/ca/wallive1");
+  const decrypted = await maybeDecryptWallive1(new Blob([originalBytes]));
+  const plainBytes = new Uint8Array(await decrypted.arrayBuffer());
+  const proj = await getProject(projectId);
+  const baseName = proj?.name || "Wallpaper";
+  const { buildPassthroughZipBytes } = await import("@/lib/passthrough-export");
+  const outBytes = await buildPassthroughZipBytes(plainBytes, baseName);
+  const blob = new Blob([outBytes as unknown as BlobPart], { type: "application/zip" });
+  if (opts?.plaintext) return blob;
+  return encryptWallive1(blob);
+}
+
+// 把一个本机项目导成 .tendies 包（Blob）。默认加密，明文导出传 { plaintext: true }。
+// 默认先试原样直通（导入时存了原包就用原包打标导出，场景数据一字不动）；
+// 没有原包（老项目）或明确传 editMode: true 才走下面的重建链路。
+export async function buildProjectTendiesBlob(
+  projectId: string,
+  opts?: { plaintext?: boolean; editMode?: boolean }
 ): Promise<Blob> {
+  if (!opts?.editMode) {
+    try {
+      const passthrough = await buildPassthroughTendiesBlob(projectId, opts);
+      if (passthrough) return passthrough;
+    } catch (e) {
+      // 直通失败（原包损坏等）回退重建链路，别让导出直接挂掉。
+      console.warn("直通导出失败，回退重建链路", e);
+    }
+  }
   const doc = await loadProjectDoc(projectId);
   const proj = await getProject(projectId);
   const baseName = proj?.name || doc.meta.name || "Project";

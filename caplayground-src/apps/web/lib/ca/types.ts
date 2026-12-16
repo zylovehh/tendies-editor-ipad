@@ -258,6 +258,8 @@ export type CAProjectBundle = {
   stateOverrides?: CAStateOverrides;
   stateTransitions?: CAStateTransitions;
   wallpaperParallaxGroups?: GyroParallaxDictionary[];
+  // 导入时的原始文件字节留底（.ca 包存成 original.ca），导出侧不拿它直通。
+  originalBytes?: ArrayBuffer;
 };
 
 export type KeyPath =

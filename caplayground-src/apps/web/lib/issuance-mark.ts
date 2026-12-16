@@ -103,18 +103,23 @@ function buildTextChunk(key: string, value: string, utf8 = false): Uint8Array {
 }
 
 // 读一张 PNG 里某个文字块的键和值；不是文字块返回 null。
-// tEXt：键\0值（Latin-1）；iTXt：键\0压缩标记\0压缩方式\0语言\0译名\0值（UTF-8）。
+// tEXt：键\0值（Latin-1）；iTXt：键\0压缩标记\0压缩方式\0语言\0译名\0值（UTF-8）；
+// zTXt：键\0压缩方式\0压缩数据——键能直接读，值是压缩的读不了（置空串），
+// 剥外来标记只看键名，值读不出来不影响。
 function readTextChunk(
   data: Uint8Array,
   type: string,
   start: number,
   end: number,
 ): { key: string; value: string } | null {
-  if (type !== "tEXt" && type !== "iTXt") return null;
+  if (type !== "tEXt" && type !== "iTXt" && type !== "zTXt") return null;
   const body = data.subarray(start, end);
   const nul = body.indexOf(0);
   if (nul < 0) return null;
   const key = new TextDecoder().decode(body.subarray(0, nul));
+  if (type === "zTXt") {
+    return { key, value: "" };
+  }
   if (type === "tEXt") {
     return { key, value: new TextDecoder("iso-8859-1").decode(body.subarray(nul + 1)) };
   }
@@ -171,6 +176,14 @@ function rebuildPng(
     offset += part.length;
   }
   return out;
+}
+
+// 只剥不插：摘掉图里所有发行标记（键名以 Issuance 结尾）和版权声明块，
+// 图片内容一字不动。直通导出先跑这个把外来标剥干净，再打自家标，
+// 保证自家编号的图片哈希是剥标后整图的哈希，不掺外来块的字节。
+export function stripPngMarks(data: Uint8Array): Uint8Array {
+  if (!isPng(data)) return data;
+  return rebuildPng(data, (_type, text) => !isOwnMarkChunk(text)) ?? data;
 }
 
 // 给一张 PNG 写发行标记 + 版权声明文字块：先摘掉已有的旧标记

@@ -9,3 +9,5 @@ caplayground-src/apps/web/out/
 caplayground-src/apps/web/node_modules/
 caplayground-src/apps/web/.next/
 caplayground-src/apps/web/out/
+caplayground-src/apps/web/.tmp-node-test/
+.nfs*
