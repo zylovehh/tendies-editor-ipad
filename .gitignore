@@ -3,3 +3,9 @@ build/
 DerivedData/
 xcuserdata/
 .DS_Store
+caplayground-src/apps/web/node_modules/
+caplayground-src/apps/web/.next/
+caplayground-src/apps/web/out/
+caplayground-src/apps/web/node_modules/
+caplayground-src/apps/web/.next/
+caplayground-src/apps/web/out/
