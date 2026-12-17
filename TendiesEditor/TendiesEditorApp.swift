@@ -128,6 +128,31 @@ enum MirrorConfig {
             UserDefaults.standard.set(cdn, forKey: "editor-mirror-cdn")
         }
     }
+    /// 下载前自动测速：并发拉一小段计时，快的先下，挂的排最后自动跳过。
+    static func fastestFirst(_ addresses: [String]) async -> [String] {
+        guard addresses.count > 1 else { return addresses }
+        let scored = await withTaskGroup(of: (String, TimeInterval).self) { group in
+            for address in addresses {
+                group.addTask {
+                    guard let url = URL(string: address) else { return (address, .infinity) }
+                    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+                    request.timeoutInterval = 5
+                    request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+                    let start = Date()
+                    if let (data, response) = try? await URLSession.shared.data(for: request),
+                       let code = (response as? HTTPURLResponse)?.statusCode,
+                       code == 200 || code == 206, !data.isEmpty {
+                        return (address, Date().timeIntervalSince(start))
+                    }
+                    return (address, .infinity)
+                }
+            }
+            var out: [(String, TimeInterval)] = []
+            for await item in group { out.append(item) }
+            return out
+        }
+        return scored.sorted { $0.1 < $1.1 }.map(\.0)
+    }
     /// 一个包地址展开成全部镜像地址逐条试（认代理前缀、cdn、raw 三种写法）。
     static func expand(_ address: String) -> [String] {
         var raw = address
@@ -364,7 +389,7 @@ struct EditorUpdateSheet: View {
         do {
             // 按服务器镜像列表逐条试，镜像挂了改配置就行。
             var data: Data?
-            for candidate in MirrorConfig.expand(url.absoluteString) {
+            for candidate in await MirrorConfig.fastestFirst(MirrorConfig.expand(url.absoluteString)) {
                 guard let candidateURL = URL(string: candidate) else { continue }
                 var request = URLRequest(url: candidateURL)
                 request.timeoutInterval = 60
