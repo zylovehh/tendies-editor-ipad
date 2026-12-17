@@ -98,14 +98,76 @@ private struct VersionFile: Decodable {
     }
     let editor: Section?
     let url: String?
+    /// 镜像列表（服务器配置，挂了改 version.json 就行不用发新版）。
+    let mirrors: MirrorList?
+    struct MirrorList: Decodable {
+        let proxy: [String]?
+        let cdn: [String]?
+    }
+}
+
+/// 镜像列表配置：优先服务器 version.json 的 mirrors，拉不到用内置兜底。
+/// proxy：前缀 + raw 直链；cdn：前缀 + 用户/仓库@分支/路径。
+enum MirrorConfig {
+    static let fallbackProxy = ["https://gh-proxy.com/", "https://ghproxy.net/"]
+    static let fallbackCDN = ["https://cdn.jsdmirror.com/gh/", "https://fastly.jsdelivr.net/gh/",
+                              "https://gcore.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/"]
+    static var proxy: [String] {
+        let saved = UserDefaults.standard.stringArray(forKey: "editor-mirror-proxy") ?? []
+        return saved.isEmpty ? fallbackProxy : saved
+    }
+    static var cdn: [String] {
+        let saved = UserDefaults.standard.stringArray(forKey: "editor-mirror-cdn") ?? []
+        return saved.isEmpty ? fallbackCDN : saved
+    }
+    static func save(proxy: [String]?, cdn: [String]?) {
+        if let proxy, !proxy.isEmpty, proxy.allSatisfy({ $0.hasPrefix("https://") }) {
+            UserDefaults.standard.set(proxy, forKey: "editor-mirror-proxy")
+        }
+        if let cdn, !cdn.isEmpty, cdn.allSatisfy({ $0.hasPrefix("https://") }) {
+            UserDefaults.standard.set(cdn, forKey: "editor-mirror-cdn")
+        }
+    }
+    /// 一个包地址展开成全部镜像地址逐条试（认代理前缀、cdn、raw 三种写法）。
+    static func expand(_ address: String) -> [String] {
+        var raw = address
+        for prefix in proxy + fallbackProxy + ["https://ghfast.top/"] where raw.hasPrefix(prefix) {
+            raw = String(raw.dropFirst(prefix.count)); break
+        }
+        var slugBranchPath: (String, String, String)?
+        for host in cdn + fallbackCDN where address.hasPrefix(host) {
+            let rest = String(address.dropFirst(host.count))
+            if let at = rest.firstIndex(of: "@"),
+               let slash = rest[rest.index(after: at)...].firstIndex(of: "/") {
+                slugBranchPath = (String(rest[..<at]),
+                                  String(rest[rest.index(after: at)..<slash]),
+                                  String(rest[rest.index(after: slash)...]))
+            }
+            break
+        }
+        if slugBranchPath == nil, raw.hasPrefix("https://raw.githubusercontent.com/") {
+            let parts = String(raw.dropFirst("https://raw.githubusercontent.com/".count))
+                .split(separator: "/", omittingEmptySubsequences: false)
+            if parts.count >= 4 {
+                slugBranchPath = ("\(parts[0])/\(parts[1])", String(parts[2]),
+                                  parts[3...].joined(separator: "/"))
+                raw = "https://raw.githubusercontent.com/\(parts[0])/\(parts[1])/\(parts[2])/\(parts[3...].joined(separator: "/"))"
+            }
+        }
+        guard let (slug, branch, path) = slugBranchPath else { return [address] }
+        var out = proxy.map { "\($0)\(raw)" } + cdn.map { "\($0)\(slug)@\(branch)/\(path)" } + [raw]
+        if !out.contains(address) { out.insert(address, at: 0) }
+        var seen = Set<String>()
+        return out.filter { seen.insert($0).inserted }
+    }
 }
 
 enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 版本号换 V1.1.0 起新纪元：localNumber 是单独递增的比大小编码（1.124），
     /// 不能按 V1.1.0 写 1.10，不然比旧版 1.1216 小、旧版查不出新版。以后每版 +0.001。
-    static let localTag = "V1.1.3"
-    static let localNumber = 1.126
+    static let localTag = "V1.1.4"
+    static let localNumber = 1.127
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
@@ -113,10 +175,8 @@ enum UpdateChecker {
     static let downloadPageURL = URL(string: "https://zylovehh.github.io/win97/")!
     /// version.json 的两个地址都拉同一份：下载页直链在前、原站直链在后，一条通了就行。
     static var versionURLs: [String] {
-        [
-            "https://zylovehh.github.io/win97/version.json",
-            "https://raw.githubusercontent.com/zylovehh/win97/main/docs/version.json",
-        ]
+        ["https://zylovehh.github.io/win97/version.json"]
+            + MirrorConfig.expand("https://raw.githubusercontent.com/zylovehh/win97/main/docs/version.json")
     }
 
     /// 版本号转整数码：1.120→1120。Double 直接比会出浮点误差，先 round 再比整数码就没这个毛病。
@@ -134,6 +194,7 @@ enum UpdateChecker {
                 request.timeoutInterval = 15
                 let (data, _) = try await URLSession.shared.data(for: request)
                 let file = try JSONDecoder().decode(VersionFile.self, from: data)
+                MirrorConfig.save(proxy: file.mirrors?.proxy, cdn: file.mirrors?.cdn)
                 guard let section = file.editor else { return .upToDate }
                 if versionCode(section.number) > versionCode(localNumber) {
                     return .available(RemoteVersion(tag: section.tag, number: section.number, url: file.url ?? downloadPageURL.absoluteString, ipa: section.ipa))
@@ -301,7 +362,18 @@ struct EditorUpdateSheet: View {
         downloadError = nil
         defer { downloading = false }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            // 按服务器镜像列表逐条试，镜像挂了改配置就行。
+            var data: Data?
+            for candidate in MirrorConfig.expand(url.absoluteString) {
+                guard let candidateURL = URL(string: candidate) else { continue }
+                var request = URLRequest(url: candidateURL)
+                request.timeoutInterval = 60
+                if let (d, r) = try? await URLSession.shared.data(for: request),
+                   (r as? HTTPURLResponse)?.statusCode == 200, d.count > 100_000 {
+                    data = d; break
+                }
+            }
+            guard let data else { throw URLError(.badServerResponse) }
             let dest = FileManager.default.temporaryDirectory
                 .appendingPathComponent("TendiesEditor-\(remote.tag)-unsigned.ipa")
             try data.write(to: dest, options: .atomic)

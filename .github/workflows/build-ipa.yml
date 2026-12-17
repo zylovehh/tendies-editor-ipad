@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -61,3 +64,9 @@ jobs:
           name: TendiesEditor-unsigned-ipa
           path: TendiesEditor-unsigned.ipa
           if-no-files-found: error
+
+      - name: Publish release IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.1.4 TendiesEditor-unsigned.ipa --title "壁纸坊 V1.1.4" --notes "镜像列表改服务器配置，挂了改配置不用发新版。" || gh release upload v1.1.4 TendiesEditor-unsigned.ipa --clobber
