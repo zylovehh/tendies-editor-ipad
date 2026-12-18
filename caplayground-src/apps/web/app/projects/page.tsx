@@ -1773,7 +1773,7 @@ function ProjectsContent() {
               )}
             </div>
           ) : viewMode === "grid" ? (
-            <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
               {/* 卡片再缩小：手机 4 列、平板 6 列、桌面 8 列，一屏能看到更多项目；卡内边距和按钮也收紧。 */}
               {filteredProjects.slice(0, visibleCount).map((project) => {
                 const isSelected = selectedIds.includes(project.id);

@@ -191,8 +191,8 @@ enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 版本号换 V1.1.0 起新纪元：localNumber 是单独递增的比大小编码（1.124），
     /// 不能按 V1.1.0 写 1.10，不然比旧版 1.1216 小、旧版查不出新版。以后每版 +0.001。
-    static let localTag = "V1.1.4"
-    static let localNumber = 1.127
+    static let localTag = "V1.1.5"
+    static let localNumber = 1.128
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!

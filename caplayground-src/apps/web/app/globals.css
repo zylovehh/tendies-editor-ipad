@@ -711,3 +711,107 @@ button {
     width: 96px;
   }
 }
+
+/* ===== 液态玻璃深蓝装修（照壁纸匣主题页）=====
+   深蓝青渐变 + 光晕底、透的圆角分组卡不带实底、细描边、白字。
+   只换颜色和材质，不动布局和功能；画布本身保持深色，壁纸不被底色抢。 */
+:root, .dark {
+  --background: #071a33;
+  --foreground: #ffffff;
+  --card: rgba(255, 255, 255, 0.04);
+  --card-foreground: #ffffff;
+  --popover: rgba(13, 42, 78, 0.78);
+  --popover-foreground: #ffffff;
+  --primary: #2f9bff;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.10);
+  --secondary-foreground: #ffffff;
+  --muted: rgba(255, 255, 255, 0.07);
+  --muted-foreground: rgba(205, 228, 255, 0.66);
+  --accent: #1ec8dd;
+  --accent-foreground: #04222b;
+  --destructive: #e11d48;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.16);
+  --input: rgba(255, 255, 255, 0.22);
+  --ring: rgba(56, 189, 248, 0.55);
+  --sidebar: rgba(255, 255, 255, 0.04);
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #2f9bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgba(255, 255, 255, 0.10);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.14);
+  --sidebar-ring: rgba(56, 189, 248, 0.55);
+  --radius: 0.9rem;
+}
+body {
+  background:
+    radial-gradient(120% 70% at 0% 0%, rgba(37, 99, 235, 0.55) 0%, rgba(37, 99, 235, 0) 55%),
+    radial-gradient(90% 60% at 100% 8%, rgba(13, 180, 190, 0.42) 0%, rgba(13, 180, 190, 0) 55%),
+    radial-gradient(110% 70% at 50% 115%, rgba(99, 70, 220, 0.38) 0%, rgba(99, 70, 220, 0) 60%),
+    linear-gradient(165deg, #0a2a57 0%, #07203f 42%, #051630 100%);
+  background-attachment: fixed;
+  color: #ffffff;
+  min-height: 100dvh;
+}
+/* 分组卡/面板：透、不带实底、细描边、顶部内高光 */
+.caplay-glass, .caplay-glass-soft {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 22px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 36px rgba(2, 10, 28, 0.35) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7);
+  backdrop-filter: blur(26px) saturate(1.7);
+}
+.caplay-glass-bar {
+  background: rgba(10, 38, 74, 0.38) !important;
+  border-top-color: rgba(255, 255, 255, 0.14) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.14) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7);
+  backdrop-filter: blur(26px) saturate(1.7);
+}
+/* 药丸/圆钮：玻璃透亮，选中态青色透镜 */
+.caplay-pill, .caplay-icon-btn, .caplay-glass-btn {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 18px rgba(2, 10, 28, 0.30) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+}
+.caplay-pill.bg-accent, [data-slot="toggle"][data-state="on"], [data-slot="toggle-group-item"][data-state="on"] {
+  background: linear-gradient(135deg, rgba(47, 155, 255, 0.85), rgba(30, 200, 221, 0.85)) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+}
+/* 输入框/下拉：透底细描边白字 */
+input, textarea, select, [data-slot="select-trigger"] {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.20) !important;
+  color: #ffffff !important;
+}
+input::placeholder, textarea::placeholder { color: rgba(205, 228, 255, 0.45) !important; }
+/* 弹层/菜单：深蓝玻璃 */
+.caplay-menu, [data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"] {
+  background: rgba(13, 42, 78, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  border-radius: 22px !important;
+  color: #ffffff !important;
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 18px 50px rgba(2, 10, 28, 0.5) !important;
+}
+/* 项目卡：透卡，封面照常 */
+.caplay-project-card {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 22px !important;
+  overflow: hidden;
+}
+.caplay-project-card:hover { border-color: rgba(125, 211, 252, 0.55) !important; }
+
+/* 手机竖屏顶栏地方不够，尺寸数字会压到按钮上，小屏藏掉（底栏切换还在） */
+@media (max-width: 640px) {
+  [data-dimension-label] { display: none; }
+}
