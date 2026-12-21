@@ -73,6 +73,13 @@ struct WebView: UIViewRepresentable {
         // 创建后再往 config 里加 handler 对已建好的 webView 不生效，cap:// 请求
         // 就会直接失败、屏幕一直白，这就是上一版白屏的直接原因。
         config.setURLSchemeHandler(context.coordinator, forURLScheme: "cap")
+        // 新 origin 协议 capf：下一版入口换到 capf://app，旧 cap://app 的
+        // HTTP/ServiceWorker/Cache Storage 缓存残留再也命中不了（查看器
+        // build18/19 清缓存扩全套仍跑旧网页、build20 换 origin 才好）。
+        // 旧 cap 协议保留注册：首次启动要读旧 origin 的 localStorage
+        // 把设置迁过来，迁完入口只走 capf。存储/图片地址网页侧跟随
+        // window.location.protocol，自动跟着换，不用改网页存储逻辑。
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: "capf")
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.navigationDelegate = context.coordinator
@@ -87,12 +94,25 @@ struct WebView: UIViewRepresentable {
         // WKURLSchemeHandler，按路径从 Bundle 的 caplayground/ 目录取文件，
         // /editor/任何新项目号都回落到 editor/demo.html，客户端再按 URL 里的
         // 真实项目号从 localStorage 取项目，路由才不会 404。
-        // 编辑器版：优先走 cap://app/projects.html（CAPlayground 编辑器入口）。
-        if let url = URL(string: "cap://app/projects.html") {
-            webView.load(URLRequest(url: url))
-        } else if let url = Bundle.main.url(forResource: "index", withExtension: "html") {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        // 编辑器版：入口走 capf://app/projects.html（新 origin，见上）。
+        // 覆盖安装后 WebKit 会把旧版 projects.html 和旧脚本从 HTTP 缓存里端
+        // 出来，界面看起来还是旧的（查看器 V1.6 build16 真机实证，壁纸坊
+        // 公开版同样没写禁止缓存）。防线整套：换新 origin + 启动清缓存扩全套
+        // （除 localStorage/IndexedDB/Cookies 外的网站数据全清，含
+        // FetchCache/离线缓存/Service Worker）+ 入口带版本号、请求忽略
+        // 缓存 + 协议响应全部禁止缓存头 + 原生版本牌（App 入口 overlay）。
+        // 项目在 Documents/Projects，不受 origin 和清缓存影响。
+        let buildTag = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+        let loadProjects = {
+            if let url = URL(string: "capf://app/projects.html?v=" + buildTag) {
+                webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 30))
+            } else if let url = Bundle.main.url(forResource: "index", withExtension: "html") {
+                webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            }
         }
+        // 首次启动先把旧 origin（cap://app）的网页设置迁到新 origin，
+        // 迁完（或超时/失败）再清缓存进项目页；以后启动直接清缓存进。
+        context.coordinator.beginLaunch(webView: webView, loadEntry: loadProjects)
         // 分享进来的文件由 Coordinator 转给网页：先记下 webView，再开始监听。
         context.coordinator.hostWebView = webView
         context.coordinator.startObservingIncomingFile()
@@ -132,6 +152,98 @@ struct WebView: UIViewRepresentable {
             super.init()
         }
 
+        // MARK: - 换 origin 设置迁移（cap://app → capf://app，只跑一次）
+        //
+        // 项目文件在 Documents/Projects，不随 origin 走、不用迁；
+        // 要迁的只有 localStorage 里的网页设置（面板宽度、预览时钟、
+        // TOS 已接受、同步记录等 caplay 开头的键 + theme）。
+        // 做法：先在旧 origin 打开一张原生供的空白页读出设置，
+        // 再在新 origin 打开同一张空白页写回去（只写新 origin 还没有的
+        // 键，重试不覆盖用户新改的设置），最后进项目页。
+        // 任何一步失败/超时（5 秒）都直接进项目页：设置重置、项目无恙，
+        // 绝不卡在启动画面。成功才记已迁移，失败下次启动再试。
+        private static let settingsMigratedKey = "capfSettingsMigratedV1"
+        private var migrationStage = 0 // 0 未开始 / 1 读旧 origin / 2 写新 origin / 3 已结束
+        private var migratedSettingsJSON: String?
+        private var pendingLoadEntry: (() -> Void)?
+        private var migrationTimeout: DispatchWorkItem?
+
+        func beginLaunch(webView: WKWebView, loadEntry: @escaping () -> Void) {
+            if UserDefaults.standard.bool(forKey: Self.settingsMigratedKey) {
+                clearWebCache { loadEntry() }
+                return
+            }
+            migrationStage = 1
+            pendingLoadEntry = loadEntry
+            let timeout = DispatchWorkItem { [weak self] in
+                self?.finishMigration(success: false)
+            }
+            migrationTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
+            if let url = URL(string: "cap://app/__settings_migration__.html") {
+                webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10))
+            } else {
+                finishMigration(success: false)
+            }
+        }
+
+        // 清缓存扩全套：除 localStorage（设置）/ IndexedDB / Cookies
+        // （登录态）外的网站数据全清，含磁盘/内存/Fetch 缓存、离线
+        // 应用缓存、Service Worker 注册。项目在 Documents，不动。
+        private func clearWebCache(done: @escaping () -> Void) {
+            var clearTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+            clearTypes.remove(WKWebsiteDataTypeLocalStorage)
+            clearTypes.remove(WKWebsiteDataTypeIndexedDBDatabases)
+            clearTypes.remove(WKWebsiteDataTypeCookies)
+            WKWebsiteDataStore.default().removeData(
+                ofTypes: clearTypes,
+                modifiedSince: .distantPast
+            ) { done() }
+        }
+
+        private func finishMigration(success: Bool) {
+            guard migrationStage != 3 else { return }
+            migrationStage = 3
+            migrationTimeout?.cancel()
+            migrationTimeout = nil
+            if success {
+                UserDefaults.standard.set(true, forKey: Self.settingsMigratedKey)
+            }
+            let loadEntry = pendingLoadEntry
+            pendingLoadEntry = nil
+            clearWebCache { loadEntry?() }
+        }
+
+        // 迁移空白页加载完后推进状态机；返回 true 表示这次 didFinish
+        // 是迁移页的，不走正常页面逻辑（分享导入等）。
+        private func handleMigrationDidFinish(_ webView: WKWebView) -> Bool {
+            if migrationStage == 1 {
+                let dumpJS = "(function(){try{var out={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(!k)continue;if(k.indexOf('caplay')!==0&&k!=='theme')continue;var v=localStorage.getItem(k);if(v==null||v.length>1500000)continue;out[k]=v;}return JSON.stringify(out);}catch(e){return '{}';}})()"
+                webView.evaluateJavaScript(dumpJS) { [weak self] result, _ in
+                    guard let self = self, self.migrationStage == 1 else { return }
+                    self.migratedSettingsJSON = (result as? String) ?? "{}"
+                    self.migrationStage = 2
+                    if let url = URL(string: "capf://app/__settings_migration__.html") {
+                        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10))
+                    } else {
+                        self.finishMigration(success: false)
+                    }
+                }
+                return true
+            }
+            if migrationStage == 2 {
+                let json = migratedSettingsJSON ?? "{}"
+                let writeJS = "(function(){try{var m=JSON.parse('\(jsStringEscaped(json))');var n=0;for(var k in m){if(localStorage.getItem(k)==null){localStorage.setItem(k,m[k]);n++;}}return n;}catch(e){return -1;}})()"
+                webView.evaluateJavaScript(writeJS) { [weak self] result, _ in
+                    guard let self = self, self.migrationStage == 2 else { return }
+                    let written = (result as? NSNumber)?.intValue ?? -1
+                    self.finishMigration(success: written >= 0)
+                }
+                return true
+            }
+            return false
+        }
+
         func startObservingIncomingFile() {
             guard !observingIncomingFile else { return }
             observingIncomingFile = true
@@ -154,13 +266,10 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // 每页加载完都在右下角贴一个版本号角标，用户一眼能确认装的是哪版。
-            // 版本号取 UpdateChecker.localTag，改版时只改那一处，这里自动跟着变。
-            let tag = UpdateChecker.localTag
-            let badgeJS = """
-            (function(){if(document.getElementById('tendies-version-badge'))return;var d=document.createElement('div');d.id='tendies-version-badge';d.textContent='壁纸坊 \(tag)';d.style.cssText='position:fixed;right:10px;bottom:10px;z-index:99999;background:rgba(0,0,0,0.55);color:#fff;font-size:11px;padding:3px 8px;border-radius:10px;pointer-events:none;font-family:-apple-system,sans-serif;';document.body.appendChild(d);})();
-            """
-            webView.evaluateJavaScript(badgeJS, completionHandler: nil)
+            // 版本号改原生版本牌（App 入口 overlay），不再往网页里注入角标：
+            // 网页跑旧缓存时注入的角标也是旧的，分不清是没装上还是缓存问题。
+            // 迁移空白页的加载完只推进迁移状态机，不走分享导入。
+            if handleMigrationDidFinish(webView) { return }
             // 页面加载完：如果有待导入的分享文件，现在发给网页。
             guard incomingFile.pending != nil else { return }
             deliverPendingImport()
@@ -183,7 +292,7 @@ struct WebView: UIViewRepresentable {
                     self.sendImportInChunks(pending, to: hostWebView)
                 } else if !self.navigatedForImport,
                           hostWebView.url?.path.contains("projects") != true,
-                          let url = URL(string: "cap://app/projects.html") {
+                          let url = URL(string: "capf://app/projects.html?v=" + ((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0")) {
                     // 当前页没有桥（多半在编辑页）：回项目页，didFinish 后再发。
                     self.navigatedForImport = true
                     hostWebView.load(URLRequest(url: url))
@@ -247,7 +356,16 @@ struct WebView: UIViewRepresentable {
                 urlSchemeTask.didFailWithError(NSError(domain: "cap", code: -1, userInfo: nil))
                 return
             }
-            // 新存储（请求式）：cap://app/storage/{save,load,list,delete}，JS 用 fetch 发请求，
+            // 设置迁移空白页：只为拿到对应 origin 的 localStorage，
+            // 不加载编辑器。旧 cap 和新 capf 两个 origin 都供这一张。
+            if url.path == "/__settings_migration__.html" {
+                let data = Data("<!doctype html><meta charset=utf-8><title>迁移设置</title>".utf8)
+                if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
+                    urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish()
+                }
+                return
+            }
+            // 新存储（请求式）：capf://app/storage/{save,load,list,delete}，JS 用 fetch 发请求，
             // 不再走 WKScriptMessage + evaluateJavaScript 回话。写文件先写临时文件再改名（原子写），
             // 写完读回大小回给 JS 校验；读不到回 404（JS 据此区分“文件缺失”和“存储不可用”）。
             if url.path.hasPrefix("/storage/") {
@@ -281,7 +399,7 @@ struct WebView: UIViewRepresentable {
                             case "mov": mime = "video/quicktime"
                             default: mime = "application/octet-stream"
                             }
-                            if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime, "Content-Length": String(data.count)]) {
+                            if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                                 urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish(); return
                             }
                         }
@@ -300,14 +418,14 @@ struct WebView: UIViewRepresentable {
                 if url.path.hasPrefix("/editor/") {
                     let demoTxt = Bundle.main.resourceURL?.appendingPathComponent("caplayground/editor/demo.txt")
                     if let d = demoTxt, let data = try? Data(contentsOf: d),
-                       let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count)]) {
+                       let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                         urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish(); return
                     }
                 }
                 let txtPath = String(url.path.dropFirst()) + ".txt"
                 if let b = Bundle.main.resourceURL?.appendingPathComponent("caplayground"),
                    let data = try? Data(contentsOf: b.appendingPathComponent(txtPath)),
-                   let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count)]) {
+                   let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                     urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish(); return
                 }
                 if let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil) {
@@ -354,7 +472,7 @@ struct WebView: UIViewRepresentable {
                 case "webp": mime = "image/webp"
                 default: mime = "application/octet-stream"
                 }
-                if let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime, "Content-Length": String(data.count)]) {
+                if let resp = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime, "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                     urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish()
                 }
             }
@@ -375,7 +493,7 @@ struct WebView: UIViewRepresentable {
         // MARK: - 新存储（请求式 cap://app/storage/）
         private func storageRespond(_ task: WKURLSchemeTask, status: Int, json: [String: Any]) {
             let data = (try? JSONSerialization.data(withJSONObject: json, options: [])) ?? Data("{\"ok\":false}".utf8)
-            if let resp = HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json", "Content-Length": String(data.count)]) {
+            if let resp = HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                 task.didReceive(resp); task.didReceive(data); task.didFinish()
             } else {
                 task.didFailWithError(NSError(domain: "cap", code: -1, userInfo: nil))
@@ -474,7 +592,7 @@ struct WebView: UIViewRepresentable {
                 guard let data = try? Data(contentsOf: fileURL) else {
                     storageRespond(task, status: 404, json: ["ok": false, "error": "not_found"]); return
                 }
-                if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/octet-stream", "Content-Length": String(data.count)]) {
+                if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/octet-stream", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                     task.didReceive(resp); task.didReceive(data); task.didFinish()
                 } else {
                     task.didFailWithError(NSError(domain: "cap", code: -1, userInfo: nil))
@@ -524,7 +642,11 @@ struct WebView: UIViewRepresentable {
         //   二进制 ArrayBuffer 而不是 base64 字符串），真机上就会对不上，
         //   需要按网页侧实际代码把下面解析处逐项改对，不要在交付里说成已对齐。
         private struct ExportTransfer {
+            var id: String = "default"
             var filename: String
+            // 预览视频保存目录（Documents 下的文件夹名，网页设置里改的）；
+            // .tendies 导出不走这个，仍弹分享单。
+            var saveDir: String?
             var chunks: [Int: Data] = [:]
             var lastIndex: Int?
             var total: Int?
@@ -784,7 +906,11 @@ struct WebView: UIViewRepresentable {
 
             if type == "start" {
                 // 新导出开始，丢弃同 id 未完成的旧传输，避免旧块混进新包。
-                exportTransfers.removeValue(forKey: id)
+                // start 里带的 filename/saveDir 先记下（预览视频靠它定保存位置）。
+                var t = ExportTransfer(filename: sanitizedFilename((dict["filename"] as? String) ?? (dict["name"] as? String)))
+                t.id = id
+                t.saveDir = dict["saveDir"] as? String
+                exportTransfers[id] = t
                 return
             }
 
@@ -829,7 +955,9 @@ struct WebView: UIViewRepresentable {
             }
 
             var transfer = exportTransfers[id] ?? ExportTransfer(filename: filename)
+            transfer.id = id
             transfer.filename = filename
+            if let dir = dict["saveDir"] as? String { transfer.saveDir = dir }
             if let total = total { transfer.total = total }
             if let base64 = base64, let index = index {
                 // 去重：同一 index 只保留第一次收到的块，重复块直接忽略。
@@ -865,7 +993,9 @@ struct WebView: UIViewRepresentable {
                 }
                 decoded[index] = data
             }
-            finalizeBridgeChunks(ExportTransfer(filename: filename, chunks: decoded, lastIndex: 0, total: 1))
+            var t = ExportTransfer(filename: filename, chunks: decoded, lastIndex: 0, total: 1)
+            t.id = id
+            finalizeBridgeChunks(t)
         }
 
         private func finalizeBridgeChunks(_ transfer: ExportTransfer) {
@@ -891,6 +1021,32 @@ struct WebView: UIViewRepresentable {
                 }
                 assembled.append(chunk)
             }
+            // 预览视频（.mp4）：查看器预览录制走同一条导出桥。以前这里只认
+            // 壁纸包，mp4 会被判“不是有效的壁纸包”；现在存到
+            // Documents/<保存目录>/，和查看器一样在“文件”里找得到，
+            // 并回话网页已保存（网页等 __tendiesExportResult 才报成功）。
+            if transfer.filename.lowercased().hasSuffix(".mp4") {
+                let isMp4 = assembled.count >= 8 && Array(assembled[4..<8]) == Array("ftyp".utf8)
+                guard isMp4 else {
+                    replyExportResult(id: transfer.id, ok: false, message: "预览视频数据不对，请再录一次。")
+                    return
+                }
+                let dirName = sanitizedSaveDir(transfer.saveDir)
+                guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    replyExportResult(id: transfer.id, ok: false, message: "保存失败，请重试。")
+                    return
+                }
+                let dir = docs.appendingPathComponent(dirName)
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try assembled.write(to: dir.appendingPathComponent(transfer.filename), options: .atomic)
+                } catch {
+                    replyExportResult(id: transfer.id, ok: false, message: "保存失败，请重试。")
+                    return
+                }
+                replyExportResult(id: transfer.id, ok: true, message: "\(dirName)/\(transfer.filename)")
+                return
+            }
             // .tendies 可以是 zip 包（文件头 PK\x03\x04），也可以是 WALLIVE1 加密包
             // （文件头 "WALLIVE1"，网页侧导出时加密）；两种都放行，不是这两种
             // 才当失败处理，不要把一包坏数据拿去分享给用户装机。
@@ -912,6 +1068,23 @@ struct WebView: UIViewRepresentable {
                 return
             }
             presentShareSheet(for: dest, deleteAfterSharing: true)
+        }
+
+        // 导出/保存结果回话网页：window.__tendiesExportResult(id, ok, message)。
+        private func replyExportResult(id: String, ok: Bool, message: String) {
+            let safeId = id.replacingOccurrences(of: "'", with: "")
+            hostWebView?.evaluateJavaScript(
+                "window.__tendiesExportResult && window.__tendiesExportResult('\(safeId)', \(ok ? "true" : "false"), '\(jsStringEscaped(message))')",
+                completionHandler: nil
+            )
+        }
+
+        // 保存目录只取一层名字，去掉路径分隔符和 ..，空了用默认“预览视频”。
+        private func sanitizedSaveDir(_ raw: String?) -> String {
+            let name = (raw ?? "").split(separator: "/").last.map(String.init) ?? ""
+            let clean = name.trimmingCharacters(in: .whitespaces)
+            if clean.isEmpty || clean == "." || clean == ".." { return "预览视频" }
+            return clean
         }
 
         private func sanitizedFilename(_ raw: String?) -> String {

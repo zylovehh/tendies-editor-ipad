@@ -65,6 +65,23 @@ struct TendiesEditorApp: App {
                         }
                     }
                 }
+                // 原生版本牌：不依赖网页，右下角小胶囊（和原来网页注入的角标
+                // 同位置同大小，不多挡画面）。装的是哪一版、覆盖装有没有
+                // 真替换，一眼分清；网页跑旧缓存时牌子仍是新版的号。
+                .overlay(alignment: .bottomTrailing) {
+                    Text("壁纸坊 \(UpdateChecker.localTag)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(.trailing, 10)
+                        .padding(.bottom, 10)
+                        .allowsHitTesting(false)
+                }
+                // 小屏开大字体时外层原生界面（更新弹窗、版本牌）不被撑爆：
+                // 字号封顶，和壁纸匣/令牌助手/查看器一致。网页编辑界面不受影响。
+                .dynamicTypeSize(.small ... .large)
         }
     }
 }
@@ -191,8 +208,8 @@ enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 版本号换 V1.1.0 起新纪元：localNumber 是单独递增的比大小编码（1.124），
     /// 不能按 V1.1.0 写 1.10，不然比旧版 1.1216 小、旧版查不出新版。以后每版 +0.001。
-    static let localTag = "V1.1.5"
-    static let localNumber = 1.128
+    static let localTag = "V1.1.6"
+    static let localNumber = 1.129
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
