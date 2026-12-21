@@ -69,7 +69,7 @@ struct TendiesEditorApp: App {
                 // 同位置同大小，不多挡画面）。装的是哪一版、覆盖装有没有
                 // 真替换，一眼分清；网页跑旧缓存时牌子仍是新版的号。
                 .overlay(alignment: .bottomTrailing) {
-                    Text("壁纸坊 \(UpdateChecker.localTag)")
+                    Text("壁纸坊 \(UpdateChecker.localTag) (\(UpdateChecker.localBuild))")
                         .font(.system(size: 11))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
@@ -208,7 +208,19 @@ enum UpdateChecker {
     /// 本版的对外版本号（下载页/version.json 里 editor 那节的号）。
     /// 版本号换 V1.1.0 起新纪元：localNumber 是单独递增的比大小编码（1.124），
     /// 不能按 V1.1.0 写 1.10，不然比旧版 1.1216 小、旧版查不出新版。以后每版 +0.001。
-    static let localTag = "V1.1.6"
+    /// 版本牌直接读包内 Info.plist（CFBundleShortVersionString），不写死：
+    /// 写死时改了 Info.plist 忘了改这里，牌子就会显示旧号。读不到才用兜底号。
+    static var localTag: String {
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
+            return "V" + v
+        }
+        return "V1.1.6"
+    }
+    /// build 号同样读 Info.plist（CFBundleVersion），版本牌带上它，
+    /// 同版本号重编的包也能一眼分清装的是哪一编。
+    static var localBuild: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+    }
     static let localNumber = 1.129
 
     /// 下载页上的 version.json 地址。
