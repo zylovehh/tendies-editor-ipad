@@ -416,14 +416,14 @@ struct WebView: UIViewRepresentable {
             // 就回对应 txt，实在没有才 404 退回整页导航。
             if let q = url.query, q.contains("_rsc") {
                 if url.path.hasPrefix("/editor/") {
-                    let demoTxt = Bundle.main.resourceURL?.appendingPathComponent("caplayground/editor/demo.txt")
+                    let demoTxt = Bundle.main.resourceURL?.appendingPathComponent("web-patch/editor/demo.txt")
                     if let d = demoTxt, let data = try? Data(contentsOf: d),
                        let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                         urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish(); return
                     }
                 }
                 let txtPath = String(url.path.dropFirst()) + ".txt"
-                if let b = Bundle.main.resourceURL?.appendingPathComponent("caplayground"),
+                if let b = Bundle.main.resourceURL?.appendingPathComponent("web-patch"),
                    let data = try? Data(contentsOf: b.appendingPathComponent(txtPath)),
                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/x-component", "Content-Length": String(data.count), "Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"]) {
                     urlSchemeTask.didReceive(resp); urlSchemeTask.didReceive(data); urlSchemeTask.didFinish(); return
@@ -447,8 +447,9 @@ struct WebView: UIViewRepresentable {
                     }
                     return
                 }
+                let patchFile = Bundle.main.resourceURL?.appendingPathComponent("web-patch").appendingPathComponent(rel)
                 let file = b.appendingPathComponent(rel)
-                guard let data = try? Data(contentsOf: file) else {
+                guard let data = (patchFile.flatMap { try? Data(contentsOf: $0) } ?? (try? Data(contentsOf: file))) else {
                     if let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: nil) {
                         urlSchemeTask.didReceive(resp); urlSchemeTask.didFinish()
                     }
