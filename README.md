@@ -153,3 +153,4 @@ The editor now includes an **导入 .tendies** action in the top bar. It reads t
 
 The preview reproduces common image-layer geometry, opacity, z-order, state overrides, and simple `position.y` keyframe loops. It is a web preview of PosterKit content, not Apple's Core Animation runtime: unsupported CAML nodes, filters, blend modes, 3D transforms, emitters, and some timing/state-transition semantics may not match iOS exactly. Original package data is not modified by import. Large packages are capped to protect iPad memory (250 MB compressed / 350 MB extracted image resources).
 
+
