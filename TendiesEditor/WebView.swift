@@ -823,11 +823,18 @@ struct WebView: UIViewRepresentable {
             t.chunks[index] = chunk
             localTransfers[id] = t
             if !isLast {
-                replyLocal(webView: webView, id: id, ok: true)
+                // 中间块绝不回话：JS 只等最后一块的回复，中间块的 ok 会抢先
+                // 把等待解开，JS 随即回读、文件还没写盘就 404（大文件深景图实测）。
                 return
             }
             // 最后一块到了，按序号拼包、写文件
             let keys = t.chunks.keys.sorted()
+            // 块必须从 0 连续到最后一块，缺块直接回失败，不写残缺文件。
+            guard keys == Array(0...index) else {
+                localTransfers.removeValue(forKey: id)
+                replyLocal(webView: webView, id: id, ok: false)
+                return
+            }
             var b64 = ""
             for k in keys { b64 += t.chunks[k] ?? "" }
             localTransfers.removeValue(forKey: id)
