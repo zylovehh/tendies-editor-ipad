@@ -563,7 +563,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
       />
       <div
         className="absolute inset-0 hidden dark:block cursor-[inherit]"
-        style={{ background: "repeating-conic-gradient(#0b1220 0% 25%, #1f2937 0% 50%) 50% / 20px 20px" }}
+        style={{ background: "repeating-conic-gradient(#0a0f1a 0% 25%, #121a2a 0% 50%) 50% / 20px 20px" }}
         onClick={() => selectLayer(null)}
       />
       <DevicePreview showPreview={showPreview} setPreviewLayers={setPreviewLayers} scale={showPreview ? previewFitScale * userScale : scale} screenSwipeUnlock={screenSwipeUnlock} onPhoneStateChange={onPhoneStateChange} autoUnlockSignal={autoUnlockSignal} autoLockSignal={autoLockSignal} autoSleepSignal={autoSleepSignal} autoWakeSignal={autoWakeSignal} hideHomeScreen={hideHomeScreen} rotatePhase={rotatePhase} rotateDir={rotateDir}>

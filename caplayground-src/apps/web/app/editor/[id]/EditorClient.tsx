@@ -45,8 +45,8 @@ export default function EditorPage() {
     : undefined) || params?.id;
   const [meta, setMeta] = useState<{ id: string; name: string; width: number; height: number; background?: string } | null>(null);
   const [uiDensity] = useLocalStorage<'default' | 'compact'>("caplay_settings_ui_density", 'compact');
-  const [leftWidth, setLeftWidth] = useLocalStorage<number>("caplay_panel_left_width", 260);
-  const [rightWidth, setRightWidth] = useLocalStorage<number>("caplay_panel_right_width", 320);
+  const [leftWidth, setLeftWidth] = useLocalStorage<number>("caplay_panel_left_width_v2", 224);
+  const [rightWidth, setRightWidth] = useLocalStorage<number>("caplay_panel_right_width_v2", 256);
   const [autoClosePanels] = useLocalStorage<boolean>("caplay_settings_auto_close_panels", true);
   const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const [showLeft, setShowLeft] = useState(true);
@@ -96,8 +96,8 @@ export default function EditorPage() {
     mq.addEventListener?.('change', apply);
     return () => mq.removeEventListener?.('change', apply);
   }, []);
-  const effLeftWidth = isNarrowWide ? Math.min(leftWidth, 240) : leftWidth;
-  const effRightWidth = isNarrowWide ? Math.min(rightWidth, 260) : rightWidth;
+  const effLeftWidth = Math.max(180, Math.min(leftWidth, 380));
+  const effRightWidth = Math.max(200, Math.min(rightWidth, 400));
 
   // 左栏顶栏三个按钮所有视口都收窄成一排（用户定），不用再按手机横屏双面板判断。
 
@@ -254,7 +254,7 @@ export default function EditorPage() {
             setLeftWidth={setLeftWidth}
             setRightWidth={setRightWidth}
           />
-          <div className="flex-1 min-h-0 px-4 py-4 overflow-hidden">
+          <div className="flex-1 min-h-0 px-1.5 py-1.5 overflow-hidden">
             {isMobilePortrait ? (
               // Mobile portrait layout -  toggle between full canvas or full panel screen
               <div className="h-full w-full flex flex-col" ref={mobileContainerRef}>
@@ -295,7 +295,7 @@ export default function EditorPage() {
               </div>
             ) : (
               // Desktop/tablet layout: original side panels
-              <div className="h-full min-h-0 w-full flex gap-2 p-2" data-both-panels={showLeft && showRight ? "true" : "false"}>
+              <div className="h-full min-h-0 w-full flex gap-1 p-0.5" data-both-panels={showLeft && showRight ? "true" : "false"}>
                 {showLeft && (
                   <>
                     {/* 左栏：图层 + 状态合并成一个液态玻璃卡片，中间一条分隔线，不再分两张卡片、不用分隔条拖拽 */}
@@ -305,7 +305,7 @@ export default function EditorPage() {
                           <LayersPanel bare />
                         </div>
                         <div className="h-px shrink-0 bg-border/60 mx-3" />
-                        <div className="shrink-0 overflow-hidden" style={{ height: 240, maxHeight: '30dvh' }}>
+                        <div className="shrink-0 overflow-hidden" style={{ height: 216, maxHeight: '30dvh' }}>
                           <StatesPanel bare />
                         </div>
                       </div>
@@ -318,7 +318,7 @@ export default function EditorPage() {
                         const start = leftWidth;
                         const onMove = (ev: MouseEvent) => {
                           const dx = ev.clientX - startX;
-                          const next = Math.max(240, Math.min(560, start + dx));
+                          const next = Math.max(180, Math.min(380, start + dx));
                           setLeftWidth(next);
                         };
                         const onUp = () => {
@@ -349,7 +349,7 @@ export default function EditorPage() {
                         const start = rightWidth;
                         const onMove = (ev: MouseEvent) => {
                           const dx = startX - ev.clientX;
-                          const next = Math.max(260, Math.min(560, start + dx));
+                          const next = Math.max(200, Math.min(400, start + dx));
                           setRightWidth(next);
                         };
                         const onUp = () => {

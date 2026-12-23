@@ -166,7 +166,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
   };
 
   return (
-    <div className="relative w-full flex flex-nowrap items-center justify-between gap-x-1 sm:gap-x-2 px-2 sm:px-3 pb-1 caplay-glass-bar" style={{ paddingTop: "max(12px, env(safe-area-inset-top))", minHeight: 52 }}>
+    <div className="relative w-full flex flex-nowrap items-center justify-between gap-x-1 sm:gap-x-2 px-2 sm:px-3 pb-0.5 caplay-glass-bar" style={{ paddingTop: "max(8px, env(safe-area-inset-top))", minHeight: 44 }}>
       {/* 尺寸数字：顶栏正中间的空地方，切哪套显示哪套的数（手机 390×844、iPad 竖屏 820×1180、
           iPad 横屏 1180×820、Duo 外屏 466×678、Duo 内屏 964×678）；横屏竖屏都放这里。
           绝对居中、不占布局、不挡点按；底栏不再放数字，只留五个切换按钮。 */}

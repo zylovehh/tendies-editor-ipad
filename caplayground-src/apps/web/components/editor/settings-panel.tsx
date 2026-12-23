@@ -362,29 +362,6 @@ export function SettingsPanel({
             </div>
           </div>
 
-          {/* Keyboard Shortcuts */}
-          <div className="space-y-4">
-            <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">键盘快捷键</h3>
-            <div className="space-y-2 text-sm">
-              <div className="flex items-center justify-between"><span>撤销</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Z</span></div>
-              <div className="flex items-center justify-between"><span>重做</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Shift + Z</span></div>
-              <div className="flex items-center justify-between"><span>放大</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + +</span></div>
-              <div className="flex items-center justify-between"><span>缩小</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + -</span></div>
-              <div className="flex items-center justify-between"><span>重置缩放</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + 0</span></div>
-              <div className="flex items-center justify-between"><span>导出</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + E</span></div>
-              <div className="flex items-center justify-between"><span>平移</span><span className="font-mono text-muted-foreground text-xs">Shift + 拖动 或 中键点击</span></div>
-              <div className="flex items-center justify-between"><span>切换左侧面板</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Shift + L</span></div>
-              <div className="flex items-center justify-between"><span>切换右侧面板</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Shift + I</span></div>
-              <div className="flex items-center justify-between"><span>前移一层</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + ]</span></div>
-              <div className="flex items-center justify-between"><span>后移一层</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + [</span></div>
-              <div className="flex items-center justify-between"><span>置于顶层</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Shift + ]</span></div>
-              <div className="flex items-center justify-between"><span>置于底层</span><span className="font-mono text-muted-foreground text-xs">{typeof navigator !== 'undefined' && navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} + Shift + [</span></div>
-              <div className="flex items-center justify-between"><span>删除图层</span><span className="font-mono text-muted-foreground text-xs">删除</span></div>
-              <div className="flex items-center justify-between"><span>从中心调整大小</span><span className="font-mono text-muted-foreground text-xs">Alt + 拖动控制点</span></div>
-              <div className="flex items-center justify-between"><span>保持宽高比</span><span className="font-mono text-muted-foreground text-xs">Shift + 拖动控制点</span></div>
-            </div>
-          </div>
-
           {/* Panels */}
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">面板</h3>
@@ -393,22 +370,29 @@ export function SettingsPanel({
                 <Label htmlFor="auto-close-panels" className="text-sm">窄屏时自动关闭右侧面板</Label>
                 <Switch id="auto-close-panels" checked={!!autoClosePanels} onCheckedChange={(c) => setAutoClosePanels(!!c)} />
               </div>
-              <div className="flex items-center justify-between">
-                <span>左侧面板宽度</span>
-                <span className="font-mono text-muted-foreground text-xs">{leftWidth ?? '—'} px</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>右侧面板宽度</span>
-                <span className="font-mono text-muted-foreground text-xs">{rightWidth ?? '—'} px</span>
-              </div>
+              {([
+                { label: '左栏宽度', value: leftWidth ?? 224, min: 180, max: 380, set: setLeftWidth },
+                { label: '右栏宽度', value: rightWidth ?? 256, min: 200, max: 400, set: setRightWidth },
+              ] as const).map((row) => (
+                <div key={row.label} className="flex items-center gap-2">
+                  <span className="shrink-0 w-16">{row.label}</span>
+                  <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" aria-label={`${row.label}减小`}
+                    onClick={() => row.set?.(Math.max(row.min, row.value - 8))}>−</Button>
+                  <Slider className="flex-1" value={[row.value]} min={row.min} max={row.max} step={2}
+                    onValueChange={([v]) => row.set?.(v)} aria-label={row.label} />
+                  <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" aria-label={`${row.label}增大`}
+                    onClick={() => row.set?.(Math.min(row.max, row.value + 8))}>+</Button>
+                  <span className="font-mono text-muted-foreground text-xs w-10 text-right shrink-0">{row.value}</span>
+                </div>
+              ))}
               <div className="pt-2">
                 <Button
                   variant="outline"
                   size="sm"
                   className="w-full"
                   onClick={() => {
-                    setLeftWidth?.(320);
-                    setRightWidth?.(400);
+                    setLeftWidth?.(224);
+                    setRightWidth?.(256);
                   }}
                 >
                   恢复默认

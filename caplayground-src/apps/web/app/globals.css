@@ -195,10 +195,10 @@ button, [role="button"], a, input, select, textarea,
    只深色模式，浅色照旧白底。 */
 .dark body {
   background-image:
-    radial-gradient(ellipse 68% 56% at 4% 2%, rgba(37, 78, 205, 0.72) 0%, rgba(23, 48, 120, 0.3) 52%, transparent 76%),
-    radial-gradient(ellipse 62% 54% at 98% 6%, rgba(107, 33, 168, 0.66) 0%, rgba(67, 25, 110, 0.28) 52%, transparent 76%),
-    radial-gradient(ellipse 60% 50% at 97% 98%, rgba(234, 138, 12, 0.48) 0%, rgba(146, 64, 14, 0.22) 52%, transparent 76%),
-    radial-gradient(ellipse 64% 52% at 3% 99%, rgba(22, 101, 52, 0.62) 0%, rgba(13, 64, 38, 0.27) 52%, transparent 76%),
+    radial-gradient(ellipse 68% 56% at 4% 2%, rgba(30, 58, 150, 0.55) 0%, rgba(18, 36, 92, 0.22) 52%, transparent 76%),
+    radial-gradient(ellipse 62% 54% at 98% 6%, rgba(76, 29, 120, 0.5) 0%, rgba(48, 20, 82, 0.2) 52%, transparent 76%),
+    radial-gradient(ellipse 60% 50% at 97% 98%, rgba(180, 96, 10, 0.34) 0%, rgba(110, 52, 12, 0.16) 52%, transparent 76%),
+    radial-gradient(ellipse 64% 52% at 3% 99%, rgba(18, 78, 44, 0.46) 0%, rgba(10, 48, 30, 0.2) 52%, transparent 76%),
     linear-gradient(150deg, #0a1122 0%, #070a12 48%, #120b1e 100%);
   background-attachment: fixed;
 }
@@ -461,18 +461,20 @@ button {
   transform: scale(0.97);
 }
 
-/* 实底面板：容器、卡片、栏用实色底 + 细边框，无透明无模糊（不要胶囊玻璃） */
+/* 磨砂虚化面板（哥哥 2026-12-24 定）：半透明毛玻璃透出底下四色渐变。
+   只挂顶栏/左右栏/设置这类固定区，模糊不随列表滚动重算；列表行本身半透明实底。
+   涂抹页/设置页都走 portal 到 body，不会被面板的模糊层困住。 */
 .caplay-glass {
-  border-radius: 12px !important;
-  background: var(--card) !important;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.62) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  backdrop-filter: blur(16px) saturate(1.35);
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
   box-shadow: none !important;
 }
 .dark .caplay-glass {
-  background: var(--card) !important;
-  border-color: var(--border) !important;
+  background: rgba(12, 17, 32, 0.42) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
 }
 /* 不要大框套小框（哥哥 2026-12-24 定）：内层列表区不再自带框，
    只留最外层面板一层边，里面平铺。 */
@@ -515,17 +517,17 @@ button {
 .caplay-project-card:active {
   transform: translateY(0) scale(0.99);
 }
-/* 全宽通栏（顶部菜单栏、底部栏）：无圆角、上下细亮线，底色透出来 */
+/* 全宽通栏（顶部菜单栏、底部栏）：磨砂虚化，透出四色渐变 */
 .caplay-glass-bar {
-  background: var(--card) !important;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  background: rgba(255, 255, 255, 0.6) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  backdrop-filter: blur(16px) saturate(1.35);
   border-top: 1px solid var(--border) !important;
   border-bottom: 1px solid var(--border) !important;
   box-shadow: none !important;
 }
 .dark .caplay-glass-bar {
-  background: var(--card) !important;
+  background: rgba(12, 17, 32, 0.4) !important;
   border-top-color: var(--border) !important;
   border-bottom-color: var(--border) !important;
 }
@@ -1038,4 +1040,35 @@ button {
 [data-tour-id="inspector"] [data-slot="slider"] {
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+/* 按钮跟手（哥哥 2026-12-24 定）：按下立刻变色微缩、无点按延迟；
+   小图标钮视觉不变、点击区用伪元素扩到约 40px，不留死区。 */
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active {
+  transform: scale(0.97);
+  filter: brightness(1.18);
+}
+button {
+  transition: transform 0.07s ease, filter 0.07s ease, background-color 0.1s ease;
+}
+.caplay-icon-btn { position: relative; }
+.caplay-icon-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.ui-compact button.h-6 { position: relative; }
+.ui-compact button.h-6::after {
+  content: "";
+  position: absolute;
+  inset: -7px -3px;
+}
+/* 右下角原生版本牌沉底浮在检查器上方：检查器底部留白，
+   最后一排按键滚到底也不被牌子挡住（牌子本身带 build、不可点）。 */
+[data-inspector-pane] {
+  padding-bottom: 36px;
 }
