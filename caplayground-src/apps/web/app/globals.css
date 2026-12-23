@@ -93,37 +93,40 @@ button, [role="button"], a, input, select, textarea,
 }
 
 .dark {
-  --background: #0b0b0b;
+  /* 整体界面深色渐变（2026-12-24 哥哥定）：深蓝+暗紫+橙黄+暗绿四团光晕铺满整页，
+     面板/按钮底色带一点透，渐变能透出来，又不至于花到看不清字。
+     渐变本体在下面 .dark body 一条；这里只改底色变量。 */
+  --background: #070a12;
   --foreground: #f9fafb;
-  --card: #0f1115;
+  --card: rgba(13, 16, 24, 0.7);
   --card-foreground: #f9fafb;
-  --popover: #0f1115;
+  --popover: rgba(15, 18, 27, 0.94);
   --popover-foreground: #f9fafb;
   --primary: #f9fafb;
   --primary-foreground: #1f2937;
-  --secondary: #1f2937;
+  --secondary: rgba(31, 41, 55, 0.62);
   --secondary-foreground: #f9fafb;
-  --muted: #1f2937;
-  --muted-foreground: #9ca3af;
+  --muted: rgba(31, 41, 55, 0.55);
+  --muted-foreground: #a8b3c2;
   --accent: #5ad197;
   --accent-foreground: #ffffff;
   --destructive: #be123c;
   --destructive-foreground: #ffffff;
-  --border: #1f2937;
-  --input: #1f2937;
+  --border: rgba(148, 163, 184, 0.18);
+  --input: rgba(31, 41, 55, 0.55);
   --ring: #8b5cf680;
   --chart-1: #6366f1;
   --chart-2: #a855f7;
   --chart-3: #ec4899;
   --chart-4: #f43f5e;
   --chart-5: #fbbf24;
-  --sidebar: #111827;
+  --sidebar: rgba(17, 24, 39, 0.7);
   --sidebar-foreground: #f9fafb;
   --sidebar-primary: #6366f1;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1f2937;
+  --sidebar-accent: rgba(31, 41, 55, 0.62);
   --sidebar-accent-foreground: #f9fafb;
-  --sidebar-border: #1f2937;
+  --sidebar-border: rgba(148, 163, 184, 0.18);
   --sidebar-ring: #8b5cf680;
 }
 
@@ -185,6 +188,19 @@ button, [role="button"], a, input, select, textarea,
   h6 {
     font-family: var(--font-heading);
   }
+}
+
+/* 深色整体渐变：左上深蓝、右上暗紫、右下橙黄、左下暗绿，底色深蓝黑。
+   fixed 钉住整屏，页面滚动/切横竖屏光晕不跟着跑；面板半透底色让颜色透进来。
+   只深色模式，浅色照旧白底。 */
+.dark body {
+  background-image:
+    radial-gradient(ellipse 68% 56% at 4% 2%, rgba(37, 78, 205, 0.72) 0%, rgba(23, 48, 120, 0.3) 52%, transparent 76%),
+    radial-gradient(ellipse 62% 54% at 98% 6%, rgba(107, 33, 168, 0.66) 0%, rgba(67, 25, 110, 0.28) 52%, transparent 76%),
+    radial-gradient(ellipse 60% 50% at 97% 98%, rgba(234, 138, 12, 0.48) 0%, rgba(146, 64, 14, 0.22) 52%, transparent 76%),
+    radial-gradient(ellipse 64% 52% at 3% 99%, rgba(22, 101, 52, 0.62) 0%, rgba(13, 64, 38, 0.27) 52%, transparent 76%),
+    linear-gradient(150deg, #0a1122 0%, #070a12 48%, #120b1e 100%);
+  background-attachment: fixed;
 }
 
 button {
@@ -255,54 +271,54 @@ button {
 }
 
 .ui-compact .font-medium {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .ui-compact .border-b.shrink-0 {
   padding-top: 0.2rem !important;
   padding-bottom: 0.2rem !important;
-  min-height: 2rem;
+  min-height: 2.375rem;
 }
 
 .ui-compact .p-3 {
-  padding: 0.375rem !important;
+  padding: 0.5rem !important;
 }
 
 .ui-compact .p-4 {
-  padding: 0.5rem !important;
+  padding: 0.625rem !important;
 }
 
 .ui-compact .cursor-pointer.py-2,
 .ui-compact .cursor-pointer.px-2.py-2,
 .ui-compact button.px-2.py-2,
 .ui-compact .flex.items-center.justify-between.py-2 {
-  padding-top: 0.125rem !important;
-  padding-bottom: 0.125rem !important;
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
 }
 
 .ui-compact .truncate.flex-1 {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .ui-compact .text-muted-foreground {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .ui-compact .h-6.w-6 {
-  height: 1.25rem !important;
-  width: 1.25rem !important;
+  height: 1.5rem !important;
+  width: 1.5rem !important;
 }
 
 .ui-compact .h-4.w-4 {
-  height: 0.875rem !important;
-  width: 0.875rem !important;
+  height: 1rem !important;
+  width: 1rem !important;
 }
 
 .ui-compact .h-7.px-2 {
-  height: 1.5rem !important;
-  padding-left: 0.375rem !important;
-  padding-right: 0.375rem !important;
-  font-size: 0.75rem !important;
+  height: 1.75rem !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+  font-size: 0.8125rem !important;
 }
 
 .ui-compact .no-scrollbar::-webkit-scrollbar {
@@ -319,7 +335,7 @@ button {
 }
 
 .ui-compact label {
-  font-size: 0.8125rem !important;
+  font-size: 0.875rem !important;
   margin-bottom: 0px !important;
 }
 
@@ -329,8 +345,8 @@ button {
 .ui-compact button.h-10:not(.no-compact),
 .ui-compact .h-9:not(.no-compact),
 .ui-compact .h-10:not(.no-compact) {
-  height: 1.5rem !important;
-  font-size: 0.8125rem !important;
+  height: 1.875rem !important;
+  font-size: 0.875rem !important;
   padding-top: 0px !important;
   padding-bottom: 0px !important;
 }
@@ -354,27 +370,33 @@ button {
 .ui-compact .divide-y>*+* {
   border-top-width: 1px !important;
 }
-/* 液态玻璃药丸按键：只给面板和页面按键用，不改系统按钮（如下拉菜单里的危险删除）
-   透明液态玻璃 + 按压回弹：按下缩到 0.88，松手按带回弹的贝塞尔曲线弹回原样
-   高透版：亮色底 0.08 -> 0.05、暗色 0.06 -> 0.04，模糊 20px -> 28px、饱和 1.8，边框更亮 */
+/* 界面大一点（哥哥 2026-12-24 定）：紧凑布局保留，字和按键整体放大一档 */
+.ui-compact { font-size: 15px; }
+.ui-compact .text-sm { font-size: 0.9375rem !important; }
+.ui-compact .text-xs { font-size: 0.8125rem !important; }
+.ui-compact button.h-8 { min-height: 36px !important; }
+.ui-compact button.h-8.w-8 { width: 36px !important; height: 36px !important; }
+.ui-compact button.h-7 { min-height: 32px !important; font-size: 12px !important; }
+/* 实底小圆角按键（用户 2026-12-23 定：不要胶囊玻璃、界面紧凑）：
+   实色底 + 细边框 + 7px 圆角，无透明无模糊 */
 .caplay-pill {
-  border-radius: 9999px !important;
-  background: rgba(255, 255, 255, 0.05) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  backdrop-filter: blur(28px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.45) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 12px rgba(0, 0, 0, 0.15);
-  min-height: 40px;
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 7px !important;
+  background: var(--muted) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border) !important;
+  box-shadow: none;
+  min-height: 36px;
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  transition: background-color 0.15s ease;
 }
 .dark .caplay-pill {
-  background: rgba(255, 255, 255, 0.04) !important;
-  border-color: rgba(255, 255, 255, 0.3) !important;
+  background: var(--muted) !important;
+  border-color: var(--border) !important;
 }
 .caplay-pill:active {
-  transform: scale(0.88);
+  transform: scale(0.97);
 }
 /* 开关类选中态：toggle 的 data-[state=on]:bg-accent 配白字只有 1.91 对比度
    （导出对话框「.ca 包」实测，浅色深色一样），跟药丸一样改深绿字，看得清。
@@ -396,30 +418,30 @@ button {
 /* 紧凑模式也不把药丸按键压矮 */
 .ui-compact .caplay-pill {
   height: auto !important;
-  min-height: 40px !important;
+  min-height: 34px !important;
 }
 
 /* 图标小钮：药丸类强制最小 40px 高，会把 28px 的图标钮撑成竖椭圆；图标钮用这档，宽高就是 28px，图标居中不出框
    高透版：亮色底 0.14 -> 0.08、暗色 0.10 -> 0.06，模糊 20px -> 28px、饱和 1.8，边框更亮 */
 .caplay-icon-btn {
-  border-radius: 9999px !important;
-  background: rgba(255, 255, 255, 0.08) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  backdrop-filter: blur(28px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.45) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 12px rgba(0, 0, 0, 0.15);
-  width: 28px !important;
-  height: 28px !important;
-  min-height: 28px !important;
-  min-width: 28px !important;
+  border-radius: 7px !important;
+  background: var(--muted) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border) !important;
+  box-shadow: none;
+  width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  min-width: 32px !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
 }
 .dark .caplay-icon-btn {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border-color: rgba(255, 255, 255, 0.3) !important;
+  background: var(--muted) !important;
+  border-color: var(--border) !important;
 }
 /* 单条分隔线：面板自身的一边边框透明，只留分隔条那一条线 */
 .caplay-no-right-border {
@@ -436,35 +458,49 @@ button {
   transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease, box-shadow 0.2s ease;
 }
 .caplay-icon-btn:active {
-  transform: scale(0.88);
+  transform: scale(0.97);
 }
 
-/* 液态玻璃简约风：只给容器、卡片、栏用，不设文字颜色，文字沿用主题色
-   苹果设置式高透：亮色底 0.10 -> 0.05、暗色 0.08 -> 0.05，模糊 20px -> 28px、
-   饱和 1.5 -> 1.8，边框更亮，阴影加一层顶部内高光、投影更柔 */
+/* 实底面板：容器、卡片、栏用实色底 + 细边框，无透明无模糊（不要胶囊玻璃） */
 .caplay-glass {
-  border-radius: 18px !important;
-  background: rgba(255, 255, 255, 0.05) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  backdrop-filter: blur(28px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.5) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 8px 32px rgba(0, 0, 0, 0.10) !important;
+  border-radius: 12px !important;
+  background: var(--card) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border) !important;
+  box-shadow: none !important;
 }
 .dark .caplay-glass {
-  background: rgba(255, 255, 255, 0.05) !important;
-  border-color: rgba(255, 255, 255, 0.25) !important;
+  background: var(--card) !important;
+  border-color: var(--border) !important;
 }
+/* 不要大框套小框（哥哥 2026-12-24 定）：内层列表区不再自带框，
+   只留最外层面板一层边，里面平铺。 */
 .caplay-glass-soft {
-  border-radius: 16px !important;
-  background: rgba(255, 255, 255, 0.03) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  backdrop-filter: blur(28px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.45) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 20px rgba(0, 0, 0, 0.08) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none !important;
+  box-shadow: none !important;
 }
 .dark .caplay-glass-soft {
-  background: rgba(255, 255, 255, 0.03) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
+  background: transparent !important;
+  border: none !important;
+}
+/* 检查器外壳已有一层框，里面卡片不再套一层 */
+[data-inspector-pane] > .caplay-glass {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+/* 面板里的输入框/按键只留底色、不描边，避免框里套框 */
+[data-tour-id="inspector"] input,
+[data-tour-id="inspector"] select,
+[data-tour-id="inspector"] [data-slot="select-trigger"],
+[data-tour-id="inspector"] .caplay-pill,
+[data-tour-id="states-panel"] button {
+  border-color: transparent !important;
 }
 
 /* 项目页卡片液态玻璃：悬浮抬升 + 边框提亮（只项目页用，点按不变） */
@@ -481,17 +517,17 @@ button {
 }
 /* 全宽通栏（顶部菜单栏、底部栏）：无圆角、上下细亮线，底色透出来 */
 .caplay-glass-bar {
-  background: rgba(255, 255, 255, 0.06) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
-  backdrop-filter: blur(28px) saturate(1.8);
-  border-top: 1px solid rgba(255, 255, 255, 0.4) !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.4) !important;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08) !important;
+  background: var(--card) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-top: 1px solid var(--border) !important;
+  border-bottom: 1px solid var(--border) !important;
+  box-shadow: none !important;
 }
 .dark .caplay-glass-bar {
-  background: rgba(255, 255, 255, 0.05) !important;
-  border-top-color: rgba(255, 255, 255, 0.2) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.2) !important;
+  background: var(--card) !important;
+  border-top-color: var(--border) !important;
+  border-bottom-color: var(--border) !important;
 }
 /* 顶部安全区（根上统一）：所有页面顶栏都用这个类，标题和内容一律不顶到状态栏。
    真机上 env(safe-area-inset-top) 是刘海/灵动岛高度（根布局已设 viewport-fit=cover，
@@ -504,23 +540,23 @@ button {
 }
 /* 玻璃矩形按钮（底栏、抽屉里的方形按钮）：高透 + 亮边 + 按压回缩 */
 .caplay-glass-btn {
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
-  backdrop-filter: blur(24px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 2px 12px rgba(0, 0, 0, 0.10);
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.15s ease;
+  border-radius: 7px;
+  background: var(--muted);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border);
+  box-shadow: none;
+  transition: background-color 0.15s ease;
 }
 .dark .caplay-glass-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--muted);
+  border-color: var(--border);
 }
 .caplay-glass-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--accent);
 }
 .dark .caplay-glass-btn:hover {
-  background: rgba(255, 255, 255, 0.10);
+  background: var(--accent);
 }
 .caplay-glass-btn:active {
   transform: scale(0.97);
@@ -553,10 +589,10 @@ button {
 }
 /* 抽屉圆角：只留朝内容那一侧的圆角，贴屏幕边的那侧不圆 */
 .caplay-glass-edge-right {
-  border-radius: 20px 0 0 20px !important;
+  border-radius: 12px 0 0 12px !important;
 }
 .caplay-glass-edge-left {
-  border-radius: 0 20px 20px 0 !important;
+  border-radius: 0 12px 12px 0 !important;
 }
 /* 导出对话框：框不撑出屏幕，内容区内部滚动（横屏矮屏也一样） */
 .caplay-export-dialog {
@@ -633,16 +669,16 @@ button {
   }
 }
 .caplay-menu {
-  border-radius: 18px !important;
-  background: rgba(255, 255, 255, 0.14) !important;
-  -webkit-backdrop-filter: blur(32px) saturate(1.8);
-  backdrop-filter: blur(32px) saturate(1.8);
-  border: 1px solid rgba(255, 255, 255, 0.55) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 12px 40px rgba(0, 0, 0, 0.16) !important;
+  border-radius: 10px !important;
+  background: var(--card) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
 }
 .dark .caplay-menu {
-  background: rgba(32, 32, 36, 0.20) !important;
-  border-color: rgba(255, 255, 255, 0.25) !important;
+  background: var(--card) !important;
+  border-color: var(--border) !important;
 }
 /* 变形方案菜单：横向对着左栏图层面板居中，别跑到画布正中去。
    面板中心约 128–138px（面板 240–260px 宽，从 x=8 起），但弹窗 300px 宽，
@@ -712,106 +748,294 @@ button {
   }
 }
 
-/* ===== 液态玻璃深蓝装修（照壁纸匣主题页）=====
-   深蓝青渐变 + 光晕底、透的圆角分组卡不带实底、细描边、白字。
-   只换颜色和材质，不动布局和功能；画布本身保持深色，壁纸不被底色抢。 */
-:root, .dark {
-  --background: #071a33;
-  --foreground: #ffffff;
-  --card: rgba(255, 255, 255, 0.04);
-  --card-foreground: #ffffff;
-  --popover: rgba(13, 42, 78, 0.78);
-  --popover-foreground: #ffffff;
-  --primary: #2f9bff;
-  --primary-foreground: #ffffff;
-  --secondary: rgba(255, 255, 255, 0.10);
-  --secondary-foreground: #ffffff;
-  --muted: rgba(255, 255, 255, 0.07);
-  --muted-foreground: rgba(205, 228, 255, 0.66);
-  --accent: #1ec8dd;
-  --accent-foreground: #04222b;
-  --destructive: #e11d48;
-  --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.16);
-  --input: rgba(255, 255, 255, 0.22);
-  --ring: rgba(56, 189, 248, 0.55);
-  --sidebar: rgba(255, 255, 255, 0.04);
-  --sidebar-foreground: #ffffff;
-  --sidebar-primary: #2f9bff;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgba(255, 255, 255, 0.10);
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgba(255, 255, 255, 0.14);
-  --sidebar-ring: rgba(56, 189, 248, 0.55);
-  --radius: 0.9rem;
+/* 只在涂抹打开时：横屏涂抹页贴图层/状态栏右边，画布预览按钮竖排成
+   一列贴画布右边缘（检查器左边），缩放按钮接在它下面同列，检查器
+   靠右边缘原位不动。没开涂抹、竖屏都不动。 */
+@media (max-width: 1399px) and (orientation: landscape) {
+  body[data-depth-painting="true"] [data-canvas-preview-toggles] {
+    left: auto;
+    right: 8px;
+    flex-direction: column;
+  }
+  body[data-depth-painting="true"] [data-canvas-zoom] {
+    top: 176px;
+    right: 8px;
+  }
 }
-body {
-  background:
-    radial-gradient(120% 70% at 0% 0%, rgba(37, 99, 235, 0.55) 0%, rgba(37, 99, 235, 0) 55%),
-    radial-gradient(90% 60% at 100% 8%, rgba(13, 180, 190, 0.42) 0%, rgba(13, 180, 190, 0) 55%),
-    radial-gradient(110% 70% at 50% 115%, rgba(99, 70, 220, 0.38) 0%, rgba(99, 70, 220, 0) 60%),
-    linear-gradient(165deg, #0a2a57 0%, #07203f 42%, #051630 100%);
-  background-attachment: fixed;
-  color: #ffffff;
-  min-height: 100dvh;
-}
-/* 分组卡/面板：透、不带实底、细描边、顶部内高光 */
-.caplay-glass, .caplay-glass-soft {
-  background: rgba(255, 255, 255, 0.045) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  border-radius: 22px !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 36px rgba(2, 10, 28, 0.35) !important;
-  -webkit-backdrop-filter: blur(26px) saturate(1.7);
-  backdrop-filter: blur(26px) saturate(1.7);
-}
-.caplay-glass-bar {
-  background: rgba(10, 38, 74, 0.38) !important;
-  border-top-color: rgba(255, 255, 255, 0.14) !important;
-  border-bottom-color: rgba(255, 255, 255, 0.14) !important;
-  -webkit-backdrop-filter: blur(26px) saturate(1.7);
-  backdrop-filter: blur(26px) saturate(1.7);
-}
-/* 药丸/圆钮：玻璃透亮，选中态青色透镜 */
-.caplay-pill, .caplay-icon-btn, .caplay-glass-btn {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 18px rgba(2, 10, 28, 0.30) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
-  backdrop-filter: blur(24px) saturate(1.8);
-}
-.caplay-pill.bg-accent, [data-slot="toggle"][data-state="on"], [data-slot="toggle-group-item"][data-state="on"] {
-  background: linear-gradient(135deg, rgba(47, 155, 255, 0.85), rgba(30, 200, 221, 0.85)) !important;
-  color: #ffffff !important;
-  border-color: rgba(255, 255, 255, 0.45) !important;
-}
-/* 输入框/下拉：透底细描边白字 */
-input, textarea, select, [data-slot="select-trigger"] {
-  background-color: rgba(255, 255, 255, 0.07) !important;
-  border-color: rgba(255, 255, 255, 0.20) !important;
-  color: #ffffff !important;
-}
-input::placeholder, textarea::placeholder { color: rgba(205, 228, 255, 0.45) !important; }
-/* 弹层/菜单：深蓝玻璃 */
-.caplay-menu, [data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"] {
-  background: rgba(13, 42, 78, 0.72) !important;
-  border: 1px solid rgba(255, 255, 255, 0.20) !important;
-  border-radius: 22px !important;
-  color: #ffffff !important;
-  -webkit-backdrop-filter: blur(30px) saturate(1.8);
-  backdrop-filter: blur(30px) saturate(1.8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 18px 50px rgba(2, 10, 28, 0.5) !important;
-}
-/* 项目卡：透卡，封面照常 */
-.caplay-project-card {
-  background: rgba(255, 255, 255, 0.045) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  border-radius: 22px !important;
-  overflow: hidden;
-}
-.caplay-project-card:hover { border-color: rgba(125, 211, 252, 0.55) !important; }
 
-/* 手机竖屏顶栏地方不够，尺寸数字会压到按钮上，小屏藏掉（底栏切换还在） */
-@media (max-width: 640px) {
-  [data-dimension-label] { display: none; }
+/* ===== 壁纸查看器（2026-12-21 重设计）=====
+   深色蓝调底 + 液态玻璃，壁纸图本身是主角，界面只做安静的框。
+   字号全部写死 px 并关掉系统放大，避免小屏开大字体把顶栏挤爆。 */
+.viewer-shell {
+  --v-bg: #090b0f;
+  --v-text: #f2f5f9;
+  --v-muted: rgba(226, 234, 245, 0.6);
+  --v-faint: rgba(226, 234, 245, 0.38);
+  --v-line: rgba(255, 255, 255, 0.09);
+  --v-accent: #7cc7ff;
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgba(64, 110, 180, 0.16), transparent 60%),
+    var(--v-bg);
+  color: var(--v-text);
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.viewer-header {
+  background: linear-gradient(180deg, rgba(13, 17, 24, 0.82), rgba(9, 11, 15, 0.66));
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  border-bottom: 1px solid var(--v-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.viewer-glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 14px 40px rgba(2, 6, 14, 0.45);
+}
+.viewer-icon-btn {
+  width: 30px; height: 30px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9999px; color: var(--v-text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease;
+}
+.viewer-icon-btn:active { transform: scale(0.88); }
+.viewer-icon-btn[data-on="true"] { background: rgba(124, 199, 255, 0.18); border-color: rgba(124, 199, 255, 0.45); color: #cfeaff; }
+.viewer-import-btn {
+  height: 30px; flex: none; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 4px;
+  border-radius: 9999px; font-size: 12px; font-weight: 600; color: #07131f;
+  background: linear-gradient(180deg, #bfe6ff, #7cc7ff);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 6px 20px rgba(80, 160, 240, 0.35);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+}
+.viewer-import-btn:active { transform: scale(0.93); }
+.viewer-import-btn:disabled { opacity: 0.65; }
+.viewer-seg {
+  display: inline-flex; flex: none; padding: 2px; gap: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.viewer-seg button {
+  width: 28px; height: 24px; border-radius: 9999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--v-muted);
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.viewer-seg button:active { transform: scale(0.9); }
+.viewer-seg button[data-on="true"] {
+  color: #0a1622;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(214, 230, 244, 0.92));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.viewer-card {
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 16px 36px rgba(2, 6, 14, 0.5);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: viewer-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.viewer-card:active { transform: scale(0.975); }
+.viewer-row {
+  transition: background-color 0.15s ease;
+  animation: viewer-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.viewer-row:active { background: rgba(255, 255, 255, 0.07); }
+.viewer-pill-btn {
+  min-height: 34px; padding: 0 11px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 9999px; font-size: 12px; color: var(--v-text);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease;
+}
+.viewer-pill-btn:active { transform: scale(0.93); }
+.viewer-pill-btn:disabled { opacity: 0.55; }
+.viewer-dock-btn {
+  flex: 1; min-height: 46px; padding: 5px 2px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border-radius: 16px; font-size: 11px; line-height: 1; color: var(--v-text);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease, color 0.2s ease;
+}
+.viewer-dock-btn:active { transform: scale(0.88); }
+.viewer-dock-btn[data-on="true"] { background: rgba(124, 199, 255, 0.16); color: #cfeaff; }
+.viewer-dock-btn[data-rec="true"] { background: rgba(255, 69, 58, 0.16); color: #ffb3ad; }
+.viewer-input {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--v-text);
+  font-size: 14px;
+}
+.viewer-input:focus { outline: none; border-color: rgba(124, 199, 255, 0.6); }
+@keyframes viewer-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes viewer-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+.viewer-shimmer {
+  background: linear-gradient(100deg, rgba(255,255,255,0.04) 40%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.04) 60%);
+  background-size: 220% 100%;
+  animation: viewer-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .viewer-card, .viewer-row, .viewer-shimmer { animation: none; }
+  .viewer-card, .viewer-icon-btn, .viewer-import-btn, .viewer-dock-btn, .viewer-pill-btn { transition: none; }
+}
+@media (max-width: 400px) {
+  .viewer-title { font-size: 16px !important; }
+  .viewer-seg button { width: 26px; }
+  .viewer-import-btn { padding: 0 10px; }
+  .viewer-icon-btn { width: 28px; height: 28px; }
+}
+
+/* 检查器页签小药丸：一排左右滑，不换行不两排（哥哥 2026-12-22 定）。
+   全局 .caplay-pill 最小 40px 高会把页签撑大，这档压到 28px。 */
+.caplay-pill.inspector-tab-pill {
+  min-height: 32px !important;
+  height: 32px;
+  padding: 3px 10px !important;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ui-compact .caplay-pill.inspector-tab-pill {
+  min-height: 32px !important;
+  height: 32px;
+}
+.inspector-tab-row {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  min-width: 0;
+}
+.inspector-tab-row::-webkit-scrollbar { display: none; }
+
+/* 检查器紧凑（哥哥 2026-12-22 定：检查器 UI 优化紧凑点，不是查看器）。
+   只压检查器内部：顶栏、内容边距、标签、输入框、行距、药丸、侧边页签栏。
+   功能一个不动；画布、图层面板、查看器都不受影响。 */
+[data-tour-id="inspector"] {
+  font-size: 14px;
+}
+[data-tour-id="inspector"] .border-b.shrink-0 {
+  padding: 6px 12px !important;
+  min-height: 40px;
+}
+[data-tour-id="inspector"] .border-b.shrink-0 .font-medium {
+  font-size: 14px;
+}
+[data-tour-id="inspector"] .flex-1.overflow-y-auto {
+  padding: 10px 12px !important;
+}
+[data-tour-id="inspector"] .text-sm.font-bold {
+  font-size: 14px;
+  margin-bottom: 6px !important;
+}
+[data-tour-id="inspector"] .text-sm.font-semibold {
+  font-size: 14px;
+}
+[data-tour-id="inspector"] label,
+[data-tour-id="inspector"] [data-slot="label"] {
+  font-size: 13px !important;
+  line-height: 1.3;
+}
+[data-tour-id="inspector"] input,
+[data-tour-id="inspector"] select,
+[data-tour-id="inspector"] [data-slot="select-trigger"] {
+  height: 34px !important;
+  min-height: 34px;
+  font-size: 14px !important;
+  padding: 0 9px !important;
+}
+[data-tour-id="inspector"] textarea {
+  font-size: 14px !important;
+  padding: 7px 9px !important;
+}
+[data-tour-id="inspector"] .caplay-pill:not(.inspector-tab-pill) {
+  min-height: 36px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  font-size: 13px;
+}
+[data-tour-id="inspector"] .caplay-pill.inspector-tab-pill {
+  min-height: 30px !important;
+  height: 30px;
+  padding: 3px 9px !important;
+  font-size: 12px;
+}
+[data-tour-id="inspector"] .space-y-4 > * + * { margin-top: 10px !important; }
+[data-tour-id="inspector"] .space-y-3 > * + * { margin-top: 8px !important; }
+[data-tour-id="inspector"] .space-y-2 > * + * { margin-top: 6px !important; }
+[data-tour-id="inspector"] .space-y-1\.5 > * + * { margin-top: 4px !important; }
+[data-tour-id="inspector"] .space-y-1 > * + * { margin-top: 3px !important; }
+[data-tour-id="inspector"] .grid.gap-3 { gap: 8px !important; }
+[data-tour-id="inspector"] .grid.gap-2 { gap: 6px !important; }
+[data-tour-id="inspector"] .grid.gap-1\.5 { gap: 5px !important; }
+[data-tour-id="inspector"] .p-4 { padding: 10px !important; }
+[data-tour-id="inspector"] .p-3 { padding: 8px !important; }
+[data-tour-id="inspector"] .mt-4 { margin-top: 10px !important; }
+[data-tour-id="inspector"] .mb-4 { margin-bottom: 10px !important; }
+[data-tour-id="inspector"] .mb-3 { margin-bottom: 6px !important; }
+[data-tour-id="inspector"] .mb-2 { margin-bottom: 5px !important; }
+/* 左右竖排页签栏：44px -> 36px，图标钮 32 -> 28 */
+[data-tour-id="inspector"] .w-11.border-r,
+[data-tour-id="inspector"] .w-11.border-l {
+  width: 42px !important;
+  padding: 6px 5px !important;
+  gap: 6px !important;
+}
+[data-tour-id="inspector"] .w-11 .caplay-pill {
+  width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+}
+[data-tour-id="inspector"] .w-11 .caplay-pill svg {
+  width: 17px;
+  height: 17px;
+}
+/* 设备尺寸 dock 竖排在左边图标列下边：按钮要装下图标+两行小字，
+   不能被上面 28px 图标钮规则压扁。 */
+[data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] {
+  width: 32px !important;
+  height: auto !important;
+  min-height: 48px !important;
+  padding: 4px 0 !important;
+  font-size: 10px;
+}
+/* 矮屏（手机横屏）dock 收紧：藏图标只留两行小字，五档全露不溢出。 */
+@media (max-height: 500px) {
+  [data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] {
+    min-height: 30px !important;
+    padding: 2px 0 !important;
+  }
+  [data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] svg {
+    display: none;
+  }
+}
+
+/* 顶部横排页签行 */
+[data-tour-id="inspector"] .inspector-tab-row.h-9 {
+  height: 38px !important;
+  padding: 4px 6px !important;
+  gap: 6px !important;
+}
+/* 滑杆行：上下留白收小，数值字 12px */
+[data-tour-id="inspector"] [data-slot="slider"] {
+  padding-top: 2px;
+  padding-bottom: 2px;
 }

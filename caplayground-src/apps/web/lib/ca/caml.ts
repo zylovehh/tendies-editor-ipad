@@ -418,6 +418,26 @@ function parseLayerBase(el: Element): LayerBase {
 
     base.filters = parsedFilters;
   }
+  // 深景自有属性读回：导出时写的 caplayDepthSettings/Source/Map，导回滑杆原样恢复。
+  const depthSettingsAttr = attr(el, 'caplayDepthSettings');
+  if (depthSettingsAttr) {
+    try {
+      const parsed = JSON.parse(depthSettingsAttr);
+      const num = (v: any, fb: number) => Number.isFinite(Number(v)) ? Number(v) : fb;
+      if (parsed && typeof parsed === 'object') {
+        (base as any).depthSettings = {
+          layers: num(parsed.layers, 3), nearAmp: num(parsed.nearAmp, 30),
+          midAmp: num(parsed.midAmp, 15), farAmp: num(parsed.farAmp, 15),
+          cut: num(parsed.cut, 0), edge: num(parsed.edge, 6), stretch: num(parsed.stretch, 1),
+        };
+        const src = attr(el, 'caplayDepthSource');
+        const map = attr(el, 'caplayDepthMap');
+        if (src) (base as any).depthSource = src.split('/').pop();
+        if (map) (base as any).depthMap = map.split('/').pop();
+        if (attr(el, 'caplayDepthRecovered') === '1') (base as any).depthRecovered = true;
+      }
+    } catch { /* 属性坏了就当没有，不挡导入 */ }
+  }
   return base;
 }
 
@@ -540,7 +560,7 @@ function parseCAVideoLayer(el: Element): VideoLayer {
     }
   }
 
-  // 前缀可能是空串（Drift 的帧就叫 0.jpg、1.jpg…），空串是合法前缀，
+  // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，
   // 不能用 || 吞掉——只在没写时才补默认。
   framePrefix = framePrefix ?? `${base.id}_frame_`;
   frameExtension = frameExtension || '.jpg';

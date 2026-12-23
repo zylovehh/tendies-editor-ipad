@@ -150,7 +150,7 @@ export function ViewerVideosPanel({
   const actionButtons = (video: ViewerVideo, big = false) => (
     <div className={`flex items-center gap-2 ${big ? "justify-center" : ""}`}>
       <button
-        className="caplay-pill px-3 py-2 text-sm border flex items-center gap-1 active:scale-95 transition-transform"
+        className="viewer-pill-btn"
         onClick={() => saveVideo(video)}
         disabled={busy}
         aria-label="保存视频"
@@ -158,14 +158,17 @@ export function ViewerVideosPanel({
         <Download className="h-4 w-4" />保存
       </button>
       <button
-        className="caplay-pill px-3 py-2 text-sm border flex items-center gap-1 active:scale-95 transition-transform"
+        className="viewer-pill-btn"
         onClick={() => shareVideo(video)}
         aria-label="分享视频"
       >
         <Share2 className="h-4 w-4" />分享
       </button>
       <button
-        className={`caplay-pill px-3 py-2 text-sm border flex items-center gap-1 active:scale-95 transition-transform ${confirmDelete === video.path ? "bg-red-600 text-white border-red-600" : "text-red-600"}`}
+        className="viewer-pill-btn"
+        style={confirmDelete === video.path
+          ? { background: "rgba(255,69,58,0.85)", borderColor: "rgba(255,120,110,0.7)", color: "#fff" }
+          : { color: "#ff9d97" }}
         onClick={() => removeVideo(video)}
         disabled={busy}
         aria-label="删除视频"
@@ -176,17 +179,17 @@ export function ViewerVideosPanel({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-background flex flex-col" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
-      <div className="flex items-center gap-2 px-3 py-3 border-b shrink-0">
+    <div className="viewer-shell fixed inset-0 z-50 flex flex-col" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+      <div className="viewer-header flex shrink-0 items-center gap-2 px-3 py-3">
         {playing ? (
-          <button className="caplay-pill px-2 py-1.5 text-sm border flex items-center gap-0.5" onClick={() => { setPlaying(null); setPlayUrl(null); }} aria-label="返回视频列表">
+          <button className="viewer-pill-btn" style={{ minHeight: 38 }} onClick={() => { setPlaying(null); setPlayUrl(null); }} aria-label="返回视频列表">
             <ChevronLeft className="h-4 w-4" />列表
           </button>
         ) : (
           <span className="w-[68px]" />
         )}
-        <span className="flex-1 text-center font-medium text-base truncate">{playing ? formatVideoTime(playing.createdAt) : "录制的视频"}</span>
-        <button className="caplay-pill px-2 py-1.5 text-sm border flex items-center gap-0.5" onClick={onClose} aria-label="关闭视频列表">
+        <span className="flex-1 truncate text-center text-[16px] font-semibold tracking-tight">{playing ? formatVideoTime(playing.createdAt) : "录制的视频"}</span>
+        <button className="viewer-pill-btn" style={{ minHeight: 38 }} onClick={onClose} aria-label="关闭视频列表">
           <X className="h-4 w-4" />关闭
         </button>
       </div>
@@ -201,12 +204,12 @@ export function ViewerVideosPanel({
               autoPlay
               playsInline
               loop
-              className="max-h-[68dvh] w-auto max-w-full rounded-2xl bg-black shadow-lg"
+              className="max-h-[68dvh] w-auto max-w-full rounded-[28px] bg-black" style={{ boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.14), 0 24px 60px rgba(2,6,14,0.6)" }}
             />
           ) : (
-            <div className="text-sm text-muted-foreground">正在打开视频…</div>
+            <div className="text-[14px]" style={{ color: "var(--v-muted)" }}>正在打开视频…</div>
           )}
-          <div className="text-sm text-muted-foreground">
+          <div className="text-[13px]" style={{ color: "var(--v-muted)" }}>
             {formatVideoTime(playing.createdAt)}{playing.size ? ` · ${formatVideoSize(playing.size)}` : ""}
           </div>
           {actionButtons(playing, true)}
@@ -214,19 +217,19 @@ export function ViewerVideosPanel({
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
           <div className="mx-auto max-w-[640px] flex flex-col gap-2">
-            {loading && <div className="text-sm text-muted-foreground text-center py-8">正在读取…</div>}
+            {loading && <div className="py-10 text-center text-[14px]" style={{ color: "var(--v-muted)" }}>正在读取…</div>}
             {!loading && videos.length === 0 && (
-              <div className="text-sm text-muted-foreground text-center py-8">还没有录过视频，点底部“录制”录一段。</div>
+              <div className="py-10 text-center text-[14px]" style={{ color: "var(--v-muted)" }}>还没有录过视频，点底部“录制”录一段。</div>
             )}
             {videos.map((video) => (
-              <div key={video.path} className="border rounded-2xl px-3 py-3 flex flex-col gap-2">
+              <div key={video.path} className="flex flex-col gap-2.5 rounded-[22px] px-3.5 py-3.5" style={{ background: "rgba(255,255,255,0.035)", border: "1px solid var(--v-line)" }}>
                 <button className="flex items-center gap-3 text-left" onClick={() => openVideo(video)} aria-label="播放视频">
-                  <span className="h-11 w-11 rounded-xl bg-black/85 text-white flex items-center justify-center shrink-0">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] text-white" style={{ background: "linear-gradient(160deg, rgba(124,199,255,0.35), rgba(64,110,180,0.18))", border: "1px solid rgba(255,255,255,0.16)" }}>
                     <Film className="h-5 w-5" />
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="block font-medium truncate">{formatVideoTime(video.createdAt)}</span>
-                    <span className="block text-sm text-muted-foreground">{formatVideoSize(video.size) || "预览视频"}</span>
+                    <span className="block truncate text-[15px] font-medium">{formatVideoTime(video.createdAt)}</span>
+                    <span className="block text-[13px]" style={{ color: "var(--v-muted)" }}>{formatVideoSize(video.size) || "预览视频"}</span>
                   </span>
                   <Play className="h-5 w-5 shrink-0" />
                 </button>
@@ -237,7 +240,7 @@ export function ViewerVideosPanel({
         </div>
       )}
 
-      {status && <div className="shrink-0 text-sm text-muted-foreground text-center px-4 pb-3 truncate">{status}</div>}
+      {status && <div className="shrink-0 truncate px-4 pb-3 text-center text-[13px]" style={{ color: "var(--v-muted)" }}>{status}</div>}
     </div>
   );
 }

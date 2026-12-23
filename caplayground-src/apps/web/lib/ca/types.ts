@@ -30,7 +30,7 @@ export type LayerBase = {
   contentsScale?: number;
   speed?: number;
   // 图层本地时间偏移（秒）：Core Animation 里 timeOffset 会让这层
-  // 及其子树的动画按这个时间点定格/ scrub。Wallive 包靠切状态时
+  // 及其子树的动画按这个时间点定格/ scrub。旧格式包靠切状态时
   // 动画 timeOffset（比如锁屏 1 → 解锁 2）来推开箱动作；平时没有就不用。
   timeOffset?: number;
   // 图层默认动作（<actions>）：timeOffset 被改时播哪条动画。
@@ -59,6 +59,12 @@ export type LayerBase = {
   // 回锁到最后同样长的时间才重新出现；关掉恢复原来的关键帧。
   // 9143 瞬间透明版同款做法，编辑器里点一下就能设，不用手工打包。
   instantFade?: boolean;
+  // 特效带上滑进度：特效根图层打开后变时间轴（speed 0 + timeOffset 覆盖），
+  // 特效动画跟着手指上滑走、不自己循环；关掉恢复循环播。
+  fxProgress?: boolean;
+  // 静止浮动外壳标记：这层是给 idleRootFor 那层包的浮动外壳（浮动动画
+  // 挂外壳上，图层本身不动）。导出时不写，项目里跟着图层存。
+  idleRootFor?: string;
   // 一滑就透明的透明时长（秒），默认 0.1；回锁重新出现的时间跟着它走。
   instantFadeSeconds?: number;
   // 一滑就透明给这层补的时间轴（这层不在 morphTimeline 这类时间轴里时才加）：
@@ -72,6 +78,37 @@ export type LayerBase = {
     timeOffset?: number;
     actions?: LayerAction[];
   };
+  // 跳跃动画：选个图层点「跳跃动画」加上，跟上滑进度蹲蓄力、蹦、落地回弹。
+  // 这层不在别的时间轴里时，跳跃给它补自己的时间轴（speed 0 + timeOffset
+  // 覆盖），去掉跳跃时按下面那份原件恢复；已经在时间轴里就只加关键帧。
+  jumpTimelineAdded?: boolean;
+  jumpOrigTimeline?: {
+    speed?: number;
+    timeOffset?: number;
+    actions?: LayerAction[];
+  };
+  // 跳跃参数（检查器动画页里调）：跳高/方向/落点/压扁/回弹/空中大小/
+  // 旋转/空中透明度/时长/跟进度或循环。形状跟 lib/jump.ts 的 JumpSettings
+  // 一致，这里内联写一份免得 types 和 jump 互相 import。
+  jumpSettings?: {
+    height: number;
+    direction: "up" | "left" | "right";
+    landX: number;
+    landY: number;
+    squash: number;
+    rebound: number;
+    size?: number;
+    rotation: number;
+    opacity: number;
+    duration: number;
+    mode: "progress" | "loop";
+  };
+  // 一键深景：变换层上存参数/原图/深度图文件名，检查器滑杆靠它重生成。
+  depthSettings?: { layers: number; nearAmp: number; midAmp: number; farAmp: number; cut: number; edge: number; stretch: number };
+  depthSource?: string;
+  depthMap?: string;
+  // 参数是导入旧包时按视差表反推的（切层/边缘/拉伸是默认值、不是原值），界面要明说。
+  depthRecovered?: boolean;
   animations?: Animations;
   blendMode?: string;
   filters?: Filter[];
@@ -258,8 +295,6 @@ export type CAProjectBundle = {
   stateOverrides?: CAStateOverrides;
   stateTransitions?: CAStateTransitions;
   wallpaperParallaxGroups?: GyroParallaxDictionary[];
-  // 导入时的原始文件字节留底（.ca 包存成 original.ca），导出侧不拿它直通。
-  originalBytes?: ArrayBuffer;
 };
 
 export type KeyPath =
@@ -328,4 +363,7 @@ export type Animation = {
   // 静止浮动预设动画标记（动画页里加的上下/左右循环）：导出时不写，
   // 项目里跟着图层存，动画页靠它认出哪条是浮动、改方向/幅度/时长。
   idleMotion?: boolean;
+  // 跳跃动画预设关键帧标记（图层面板「跳跃动画」加的上下/缩放/倾斜三条）：
+  // 导出时不写，项目里跟着图层存，再点一次按钮靠它认出并去掉。
+  jumpMotion?: boolean;
 };

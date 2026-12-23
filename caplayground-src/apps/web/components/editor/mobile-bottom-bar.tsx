@@ -35,8 +35,26 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
     addEmitterLayer,
     addTransformLayer,
     setActiveState,
+    selectLayer,
   } = useEditor();
   const isGyro = doc?.meta.gyroEnabled ?? false;
+  // 深景/陀螺仪单文件里背景、漂浮是同一画布下的两个组，两边都能选：
+  // 点哪边就选中哪个组，后续添加/编辑落到那组。
+  const gyroGroupOf = (name: string) => doc?.docs?.wallpaper?.layers?.find((l: any) => l.name === name);
+  const gyroCanvas: 'background' | 'floating' | null = (() => {
+    if (!doc?.meta.gyroEnabled) return null;
+    const sel = doc.docs?.wallpaper?.selectedId;
+    const contains = (l: any): boolean => l.id === sel || (l.children || []).some(contains);
+    if (gyroGroupOf('BACKGROUND') && contains(gyroGroupOf('BACKGROUND'))) return 'background';
+    if (gyroGroupOf('FLOATING') && contains(gyroGroupOf('FLOATING'))) return 'floating';
+    return null;
+  })();
+  const pickGyroCanvas = (which: 'background' | 'floating') => {
+    setActiveCA('wallpaper');
+    const g = gyroGroupOf(which === 'background' ? 'BACKGROUND' : 'FLOATING');
+    if (g) selectLayer(g.id);
+  };
+
   const [showBackground, setShowBackground] = useLocalStorage<boolean>("caplay_preview_show_background", true);
   const [statesOpen, setStatesOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -105,16 +123,16 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
         )}
       </button>
 
-      {!isGyro && (
+      {true && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               className="inline-flex items-center gap-2 px-4 py-2 caplay-glass-btn transition-colors touch-manipulation"
-              aria-label={`Active CA: ${activeCA === 'floating' ? 'Floating' : 'Background'}`}
+              aria-label={`当前画布：${isGyro ? (gyroCanvas === 'background' ? '背景' : gyroCanvas === 'floating' ? '漂浮' : '壁纸') : activeCA === 'floating' ? '漂浮' : '背景'}`}
               aria-expanded={false}
               role="button"
             >
-              <span className="text-sm">{activeCA === 'floating' ? 'Floating' : 'Background'}</span>
+              <span className="text-sm">{isGyro ? (gyroCanvas === 'background' ? '背景' : gyroCanvas === 'floating' ? '漂浮' : '壁纸') : activeCA === 'floating' ? '漂浮' : '背景'}</span>
               <ArrowUpDown className="h-4 w-4 opacity-70" />
             </button>
           </DropdownMenuTrigger>
@@ -123,7 +141,7 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
               <div className="text-sm font-medium">选择当前画布</div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {activeCA === 'floating' && (
+            {!isGyro && activeCA === 'floating' && (
               <>
                 <div className="px-2 py-2">
                   <div className="flex items-center justify-between gap-3">
@@ -137,10 +155,10 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
             <div className="grid gap-2">
               <Button
                 variant="outline"
-                onClick={() => { setActiveCA('background'); }}
-                className={`w-full justify-start text-left py-6 ${activeCA==='background' ? 'border-primary/50' : ''}`}
+                onClick={() => { isGyro ? pickGyroCanvas('background') : setActiveCA('background'); }}
+                className={`w-full justify-start text-left py-6 ${(isGyro ? gyroCanvas === 'background' : activeCA==='background') ? 'border-primary/50' : ''}`}
                 role="menuitemradio"
-                aria-checked={activeCA==='background'}
+                aria-checked={isGyro ? gyroCanvas === 'background' : activeCA==='background'}
               >
                 <div className="flex items-center gap-3">
                   <LayersIcon className="h-4 w-4" />
@@ -148,15 +166,15 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
                     <div>背景</div>
                     <div className="text-xs text-muted-foreground">显示在时钟后面。</div>
                   </div>
-                  {activeCA==='background' && <Check className="h-4 w-4" />}
+                  {(isGyro ? gyroCanvas === 'background' : activeCA==='background') && <Check className="h-4 w-4" />}
                 </div>
               </Button>
               <Button
                 variant="outline"
-                onClick={() => { setActiveCA('floating'); }}
-                className={`w-full justify-start text-left py-6 ${activeCA==='floating' ? 'border-primary/50' : ''}`}
+                onClick={() => { isGyro ? pickGyroCanvas('floating') : setActiveCA('floating'); }}
+                className={`w-full justify-start text-left py-6 ${(isGyro ? gyroCanvas === 'floating' : activeCA==='floating') ? 'border-primary/50' : ''}`}
                 role="menuitemradio"
-                aria-checked={activeCA==='floating'}
+                aria-checked={isGyro ? gyroCanvas === 'floating' : activeCA==='floating'}
               >
                 <div className="flex items-center gap-3">
                   <LayersIcon className="h-4 w-4" />
@@ -164,7 +182,7 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
                     <div>漂浮</div>
                     <div className="text-xs text-muted-foreground">显示在时钟前面。</div>
                   </div>
-                  {activeCA==='floating' && <Check className="h-4 w-4" />}
+                  {(isGyro ? gyroCanvas === 'floating' : activeCA==='floating') && <Check className="h-4 w-4" />}
                 </div>
               </Button>
             </div>
@@ -172,14 +190,6 @@ export function MobileBottomBar({ mobileView, setMobileView }: MobileBottomBarPr
         </DropdownMenu>
       )}
 
-      {isGyro && (
-        <button
-          className="inline-flex items-center gap-2 px-4 py-2 caplay-glass-btn cursor-default opacity-60"
-          disabled
-        >
-          <span className="text-sm">壁纸</span>
-        </button>
-      )}
 
       {showAddLayer && (
         <DropdownMenu>

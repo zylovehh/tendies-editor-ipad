@@ -12,7 +12,7 @@ export function isNativeLocalAvailable(): boolean {
 
 export function nativeLocalUrl(projectId: string, path: string): string {
   const parts = path.split("/").filter(Boolean).map((p) => encodeURIComponent(p));
-  return `cap://app/local/${encodeURIComponent(projectId)}/${parts.join("/")}`;
+  return `${window.location.protocol}//app/local/${encodeURIComponent(projectId)}/${parts.join("/")}`;
 }
 
 type Pending = { resolve: (v: boolean) => void; timer: any };
@@ -116,9 +116,10 @@ export async function saveToNativeLocal(
     const buf = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
     const b64 = arrayBufferToBase64(buf);
     const id = `save-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    // 分块发，块改小到 50k，避免大消息被截断；中间块不等待回复（回复一丢就整文件作废是致命点），
-    // 最后一块发完即算成功——WKScriptMessage 投递本身可靠，原生收到最后一块即写盘。
-    const CHUNK = 50000;
+    // 分块发：200k 一块（原 50k 太碎，152MB 批量导入要发四千多块、每块还等 5ms）；
+    // 中间块不等待回复（回复一丢就整文件作废是致命点），
+    // 最后一块等原生写盘回复才算成功——WKScriptMessage 投递本身可靠。
+    const CHUNK = 200000;
     const total = Math.max(1, Math.ceil(b64.length / CHUNK));
     const w = window as any;
     const handler = w.webkit?.messageHandlers?.tendiesLocal;
@@ -133,7 +134,8 @@ export async function saveToNativeLocal(
         return ok;
       }
       handler.postMessage({ id, action: "saveChunk", index: i, isLast: false, projectId, path, data: chunk });
-      await new Promise((r) => setTimeout(r, 5));
+      // 每 20 块让出一次主线程即可，不必每块都等。
+      if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
     }
     return true;
   } catch {

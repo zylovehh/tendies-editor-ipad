@@ -15,7 +15,30 @@ export function findById(layers: AnyLayer[], id: string | null | undefined): Any
   return undefined;
 }
 
+export function insertIntoNamedGroup(layers: AnyLayer[], groupName: 'BACKGROUND' | 'FLOATING', node: AnyLayer, prepend = false): AnyLayer[] {
+  const group = layers.find((l) => l.name === groupName);
+  if (!group) return [...layers, node];
+  return layers.map((l) => l.id === group.id
+    ? { ...l, children: prepend ? [node, ...(l.children || [])] : [...(l.children || []), node] }
+    : l);
+}
+
+function isInsideGyroGroup(layers: AnyLayer[], selId: string | null): boolean {
+  if (!selId || selId === '__root__') return false;
+  const walk = (list: AnyLayer[], inside: boolean): boolean => list.some((l) => {
+    const nowInside = inside || l.name === 'BACKGROUND' || l.name === 'FLOATING';
+    return (l.id === selId && nowInside) || (!!l.children?.length && walk(l.children, nowInside));
+  });
+  return walk(layers, false);
+}
+
 export function insertIntoSelected(layers: AnyLayer[], selId: string | null, node: AnyLayer): AnyLayer[] {
+  // 陀螺仪单文件只有 BACKGROUND / FLOATING 里的图层会渲染。没选组内图层时
+  // 新图层默认进 BACKGROUND，不能再落根目录变成看不见、导出也没有。
+  const isGyroTree = layers.some((l) => l.name === 'BACKGROUND') && layers.some((l) => l.name === 'FLOATING');
+  if (isGyroTree && !isInsideGyroGroup(layers, selId)) {
+    return insertIntoNamedGroup(layers, 'BACKGROUND', node);
+  }
   if (!selId || selId === '__root__') {
     return [...layers, node];
   } else {

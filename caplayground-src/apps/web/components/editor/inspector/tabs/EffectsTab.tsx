@@ -1,6 +1,7 @@
 // 检查器「特效」区：列出已有特效（第一个是雨滴），点开关加到当前项目上；
-// 每个特效下面锁屏、桌面各一个开关，互不干扰（锁屏 -> Locked/Sleep，桌面 -> Unlock，
-// 默认两个都开）。再下面是「导入特效…」：导一个 .js 特效文件进来，当场进列表、
+// 每个特效下面锁屏、桌面、跟上滑进度各一个开关，互不干扰（锁屏 -> Locked/Sleep，
+// 桌面 -> Unlock，默认两个都开；跟上滑进度开时动画跟着手指走、不自己循环，
+// 导入的特效默认开）。再下面是「导入特效…」：导一个 .js 特效文件进来，当场进列表、
 // 下次打开还在。特效注册表和人物变形是分开的两张表，特效文件只能进特效列表。
 // 特效文件是当 JavaScript 在编辑器页面里跑的，只导信得过的文件。
 "use client";
@@ -25,12 +26,29 @@ export function EffectsSection() {
   const floating = doc?.docs.floating;
   const overrides = floating?.stateOverrides || {};
   const rootIdFor = (id: string) => `fx-${id}`;
-  const isApplied = (id: string) => (floating?.layers || []).some((l) => l.id === rootIdFor(id));
+  // 特效根可能被静止浮动外壳包着，整树找。
+  const findInTree = (layers: any[] | undefined, id: string): any => {
+    for (const l of layers || []) {
+      if (l.id === id) return l;
+      const hit = findInTree(l.children, id);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const isApplied = (id: string) => !!findInTree(floating?.layers, rootIdFor(id));
+  const progressOf = (id: string) => {
+    const root: any = findInTree(floating?.layers, rootIdFor(id));
+    return !!root && (root.fxProgress === true || (root.speed === 0 && root.timeOffset !== undefined));
+  };
   // 没写覆盖就当开（特效加上时默认两个开关都开，一定写了覆盖；
 // 读不到只当兜底）。
   const toggleOf = (id: string, state: string) => {
-    const o = (overrides[state] || []).find((x) => x.targetId === rootIdFor(id) && x.keyPath === "opacity");
-    return o ? Number(o.value) !== 0 : true;
+    // 基础态和 Light/Dark 分态都查，哪个有值认哪个（旧项目可能只写了一边）。
+    for (const name of [state, `${state} Light`, `${state} Dark`]) {
+      const o = (overrides[name] || []).find((x) => x.targetId === rootIdFor(id) && x.keyPath === "opacity");
+      if (o) return Number(o.value) !== 0;
+    }
+    return true;
   };
 
   const onImportFile = async (f: File) => {
@@ -50,6 +68,7 @@ export function EffectsSection() {
         const applied = isApplied(s.id);
         const lockedOn = toggleOf(s.id, "Locked");
         const homeOn = toggleOf(s.id, "Unlock");
+        const progressOn = progressOf(s.id);
         return (
           <div key={s.id} className="space-y-2 rounded-md border p-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -74,7 +93,7 @@ export function EffectsSection() {
                     checked={lockedOn}
                     disabled={effectRunning}
                     aria-label={`特效-${s.id}-锁屏`}
-                    onCheckedChange={(checked) => setEffectStates(s.id, { locked: checked, home: homeOn })}
+                    onCheckedChange={(checked) => setEffectStates(s.id, { locked: checked, home: homeOn, progress: progressOn })}
                   />
                 </div>
                 <div className="flex items-center justify-between">
@@ -83,10 +102,27 @@ export function EffectsSection() {
                     checked={homeOn}
                     disabled={effectRunning}
                     aria-label={`特效-${s.id}-桌面`}
-                    onCheckedChange={(checked) => setEffectStates(s.id, { locked: lockedOn, home: checked })}
+                    onCheckedChange={(checked) => setEffectStates(s.id, { locked: lockedOn, home: checked, progress: progressOn })}
                   />
                 </div>
-                <p className="text-xs text-muted-foreground">锁屏关了雨只在解锁后的桌面下，桌面关了雨只在锁定时下，两个都关就是特效拿掉。</p>
+                <div className="flex items-center justify-between">
+                  <Label>跟上滑进度</Label>
+                  <Switch
+                    checked={progressOn}
+                    disabled={effectRunning}
+                    aria-label={`特效-${s.id}-跟上滑进度`}
+                    onCheckedChange={(checked) => setEffectStates(s.id, { locked: lockedOn, home: homeOn, progress: checked })}
+                  />
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full text-destructive hover:text-destructive"
+                  disabled={effectRunning}
+                  onClick={() => removeEffect(s.id)}
+                >
+                  删除特效
+                </Button>
               </div>
             )}
           </div>

@@ -1,7 +1,7 @@
 // 查看器预览视频录制：把壁纸锁屏动画录成 MP4。
-// 清晰优先：1080 宽（按壁纸比例算高）、H.264、约 5Mbps、30fps。
-// 不上 60fps：WKWebView 里 MediaRecorder 录 1080p60 容易掉帧，
-// 宁可 1080p30 稳定清晰。图标/时钟/UI 都是矢量绘制，按画布分辨率缩放，不糊。
+// 目录规格：540 宽（按壁纸比例算高）、H.264、无音频、约 1.5Mbps、30fps，体积小。
+// 不上 60fps：WKWebView 里 MediaRecorder 录高帧率容易掉帧，
+// 540 宽 30fps 与目录预览一致。图标/时钟/UI 都是矢量绘制，按画布分辨率缩放，不糊。
 // 交互节奏（和屏幕播放同一套）：锁屏等 1 秒 → 1 秒上滑解锁 → 桌面等着，
 // 整个过程长一点、明显一点。
 // 录制分两种：自动录满 4 秒就停；手动点开始、再点停止（最多 30 秒）。
@@ -19,6 +19,7 @@ import { interpolateLayers } from "@/lib/editor/layer-utils";
 import { findTransition, transitionDuration, applyTransitionAt } from "@/lib/viewer-transition";
 import { viewerLiveState } from "@/lib/viewer-live-state";
 import { HOME_DOCK_ICONS, homeScreenLayout, clamp01, type HomeIconDef } from "@/lib/home-screen";
+import { docHasDepthGyro } from "@/lib/project-json";
 import { GLASS_STOPS, rgbaOf, clockStyleById, clockDateString } from "@/lib/clock-glass";
 // 玻璃字画法和屏幕预览同一套：字身低不透明透壁纸、边缘一圈亮高光、
 // 上沿镜面亮、下沿回光。真折射在 WKWebView 里做不了，分层叠出来。
@@ -221,8 +222,8 @@ export function applyLayerAnimations(layers: AnyLayer[], t: number): AnyLayer[] 
 export type ViewerRecordOptions = {
   doc: any; // CAProjectDoc（含 meta、docs.background/floating/wallpaper）
   durationSec?: number; // 自动录制默认 4 秒
-  width?: number; // 默认 1080（按壁纸比例算高）
-  videoBitsPerSecond?: number; // 默认 5_000_000（1080 宽、H.264，清晰和体积平衡）
+  width?: number; // 默认 540（目录预览规格，按壁纸比例算高）
+  videoBitsPerSecond?: number; // 默认 1_500_000（540 宽、H.264、无音频，压体积）
   fps?: number; // 默认 30
   unlocked?: boolean; // 已上滑解锁：录的时候不画锁屏时钟，只录壁纸本身
   // 点“保存预览视频”就自动上滑解锁：录的时候时钟跟着往上滑 + 淡出，
@@ -386,21 +387,21 @@ export function drawClock(
 ) {
   const now = new Date();
   const dateStr = clockDateString(now);
-  const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const cx = canvasW / 2;
   // 时钟的自定义设置（和锁屏预览共用同一套本地存储）：颜色、粗细、透明度、拉长拉短。
   let clockColor = "#ffffff";
-  let clockWeight = 700;
+  let clockWeight = 600;
   let clockOpacity = 1;
   let clockStretch = 1;
-  let clockStyleId = "rounded";
+  let clockStyleId = "default";
   let clockMode = "glass";
   try {
     clockColor = readClockString("caplay_viewer_clock_color", "#ffffff");
-    clockWeight = readClockNumber("caplay_viewer_clock_weight", 700);
+    clockWeight = readClockNumber("caplay_viewer_clock_weight", 600);
     clockOpacity = readClockNumber("caplay_viewer_clock_opacity", 1);
     clockStretch = readClockNumber("caplay_viewer_clock_stretch", 1);
-    clockStyleId = readClockString("caplay_viewer_clock_style", "rounded");
+    clockStyleId = readClockString("caplay_viewer_clock_style", "default");
     clockMode = readClockString("caplay_viewer_clock_mode", "glass");
   } catch { /* 读不到就用默认 */ }
   clockOpacity = Math.min(Math.max(clockOpacity, 0.3), 1);
@@ -408,18 +409,19 @@ export function drawClock(
   const clockFont = clockStyleById(clockStyleId).fontFamily;
   // 时钟放在上部，位置跟锁屏预览里的可调时钟走同一套值；大小永远是正常大小（放大已去掉）。
   // 解锁时整个时钟往上滑（滑出半个屏幕高）同时淡出。
-  const topY = canvasH * 0.08 + clockY * (canvasH / 844) - unlockProgress * canvasH * 0.45;
   const dateSize = Math.round(17 * (canvasW / 390));
-  const timeSize = Math.round(136 * (canvasW / 390));
+  const timeSize = Math.round(114 * (canvasW / 390));
+  // 位置照真机：日期字顶距屏顶 68pt（画布 60），和屏幕预览同一套。
+  const topY = 60 * (canvasH / 844) - dateSize * 0.24 + clockY * (canvasH / 844) - unlockProgress * canvasH * 0.45;
   ctx.save();
   ctx.globalAlpha = Math.max(0, clockOpacity * (1 - unlockProgress) * (1 - sleepProgress));
   ctx.textAlign = "center";
   ctx.translate(cx, topY);
   // 液态玻璃字（和屏幕预览同一套）：折射错位层 + 玻璃渐变字身 +
   // 高光描边 + 顶部镜面高光。颜色/粗细走用户可调值。
-  const glassText = (text: string, font: string, y: number, size: number) => {
+  const glassText = (text: string, font: string, y: number, size: number, forceSolid = false) => {
     ctx.font = font;
-    if (clockMode === "solid") {
+    if (clockMode === "solid" || forceSolid) {
       ctx.save();
       ctx.shadowColor = "rgba(0,0,0,0.3)"; ctx.shadowBlur = size * 0.08; ctx.shadowOffsetY = size * 0.02;
       ctx.fillStyle = clockColor; ctx.fillText(text, 0, y); ctx.restore();
@@ -433,7 +435,14 @@ export function drawClock(
     ctx.fillStyle = "rgba(10,16,28,0.38)";
     ctx.fillText(text, 0, y);
     ctx.restore();
-    // 玻璃字身渐变：低不透明银白，透出壁纸，上沿下沿回光
+    // 磨砂折射层：模糊的银白字形垫底，模拟玻璃糊开身后壁纸的光
+    ctx.save();
+    ctx.shadowColor = "rgba(255,255,255,0.35)";
+    ctx.shadowBlur = size * 0.06;
+    ctx.fillStyle = "rgba(255,255,255,0.16)";
+    ctx.fillText(text, 0, y);
+    ctx.restore();
+    // 玻璃字身渐变：实心磨砂银白，壁纸透进来被糊住，上沿下沿回光
     const grad = ctx.createLinearGradient(0, y - size, 0, y);
     for (const [pos, a] of GLASS_STOPS) grad.addColorStop(pos, rgbaOf(clockColor, a));
     ctx.fillStyle = grad;
@@ -441,34 +450,34 @@ export function drawClock(
     // 边缘高光描边：上下亮、中间淡的渐变描边
     ctx.save();
     const rim = ctx.createLinearGradient(0, y - size, 0, y);
-    rim.addColorStop(0, "rgba(255,255,255,0.98)");
-    rim.addColorStop(0.35, "rgba(255,255,255,0.55)");
-    rim.addColorStop(0.7, "rgba(255,255,255,0.45)");
-    rim.addColorStop(1, "rgba(255,255,255,0.95)");
+    rim.addColorStop(0, "rgba(255,255,255,0.65)");
+    rim.addColorStop(0.35, "rgba(255,255,255,0.35)");
+    rim.addColorStop(0.7, "rgba(255,255,255,0.3)");
+    rim.addColorStop(1, "rgba(255,255,255,0.6)");
     ctx.strokeStyle = rim;
-    ctx.lineWidth = Math.max(1.2, size * 0.016);
+    ctx.lineWidth = Math.max(1, size * 0.01);
     ctx.strokeText(text, 0, y);
     ctx.restore();
     // 顶部镜面高光：只亮上沿
     const hl = ctx.createLinearGradient(0, y - size, 0, y);
-    hl.addColorStop(0, "rgba(255,255,255,0.95)");
-    hl.addColorStop(0.14, "rgba(255,255,255,0.35)");
-    hl.addColorStop(0.34, "rgba(255,255,255,0)");
+    hl.addColorStop(0, "rgba(255,255,255,0.75)");
+    hl.addColorStop(0.14, "rgba(255,255,255,0.28)");
+    hl.addColorStop(0.32, "rgba(255,255,255,0)");
     ctx.fillStyle = hl;
     ctx.fillText(text, 0, y);
     // 底部回光：只亮下沿
     const bt = ctx.createLinearGradient(0, y - size, 0, y);
-    bt.addColorStop(0.72, "rgba(255,255,255,0)");
-    bt.addColorStop(0.9, "rgba(255,255,255,0.28)");
-    bt.addColorStop(1, "rgba(255,255,255,0.85)");
+    bt.addColorStop(0.78, "rgba(255,255,255,0)");
+    bt.addColorStop(0.92, "rgba(255,255,255,0.18)");
+    bt.addColorStop(1, "rgba(255,255,255,0.5)");
     ctx.fillStyle = bt;
     ctx.fillText(text, 0, y);
   };
-  // 日期固定：不跟拉伸，位置大小形状全不动。
-  glassText(dateStr, `500 ${dateSize}px ${clockFont}`, dateSize, dateSize);
+  // 日期固定：不跟拉伸，位置大小形状全不动；真机日期是实字，不套玻璃。
+  glassText(dateStr, `600 ${dateSize}px ${clockFont}`, dateSize, dateSize, true);
   // 时钟数字单独竖向拉长：宽不变、顶不动（日期下方开始拉）。
   ctx.save();
-  ctx.translate(0, dateSize * 1.35);
+  ctx.translate(0, dateSize * 1.8);
   ctx.scale(1, clockStretch);
   glassText(timeStr, `${clockWeight} ${timeSize}px ${clockFont}`, timeSize * 0.82, timeSize);
   ctx.restore();
@@ -640,7 +649,7 @@ function drawStatusBar(
 ) {
   if (alpha <= 0) return;
   const now = new Date();
-  const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   ctx.save();
   ctx.globalAlpha = clamp01(alpha);
   ctx.translate(0, yOffset);
@@ -704,38 +713,42 @@ export function drawLockChrome(
   ctx.globalAlpha = clamp01(alpha);
   ctx.translate(0, slideY);
   // 手电筒 / 相机圆钮：毛玻璃感用半透明白底，符号简单画。
-  const btnR = 28 * k;
-  const btnY = canvasH - 92 * k;
-  for (const [cx, kind] of [[76 * k, "flash"], [canvasW - 76 * k, "camera"]] as const) {
+  // 圆钮照真机：直径 58pt→51.4，圆心距边 83pt→73.6、距底 106pt→93.7（390 画布单位）。
+  const btnR = 25.7 * k;
+  const btnY = canvasH - 93.7 * k;
+  for (const [cx, kind] of [[73.6 * k, "flash"], [canvasW - 73.6 * k, "camera"]] as const) {
     ctx.beginPath(); ctx.arc(cx, btnY, btnR, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    ctx.fillStyle = "rgba(255,255,255,0.10)";
     ctx.fill();
-    ctx.strokeStyle = "#ffffff";
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 1 * k;
+    ctx.stroke();
     ctx.fillStyle = "#ffffff";
-    ctx.lineWidth = 2.6 * k;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
     if (kind === "flash") {
-      // 手电筒：梯形灯头 + 筒身
+      // 实心手电筒：梯形灯头 + 筒身，细长照真机
       ctx.beginPath();
-      ctx.moveTo(cx - 7 * k, btnY - 13 * k); ctx.lineTo(cx + 7 * k, btnY - 13 * k);
-      ctx.lineTo(cx + 4 * k, btnY - 4 * k); ctx.lineTo(cx - 4 * k, btnY - 4 * k);
-      ctx.closePath(); ctx.stroke();
-      roundRectPath(ctx, cx - 4 * k, btnY - 4 * k, 8 * k, 17 * k, 2 * k);
-      ctx.stroke();
+      ctx.moveTo(cx - 6.5 * k, btnY - 20 * k); ctx.lineTo(cx + 6.5 * k, btnY - 20 * k);
+      ctx.lineTo(cx + 3.4 * k, btnY - 12.5 * k); ctx.lineTo(cx - 3.4 * k, btnY - 12.5 * k);
+      ctx.closePath(); ctx.fill();
+      roundRectPath(ctx, cx - 3.1 * k, btnY - 11.4 * k, 6.2 * k, 29 * k, 3.1 * k);
+      ctx.fill();
     } else {
-      roundRectPath(ctx, cx - 13 * k, btnY - 8 * k, 26 * k, 18 * k, 4 * k);
-      ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, btnY + 1 * k, 5.5 * k, 0, Math.PI * 2); ctx.stroke();
+      // 实心相机：机身 + 顶部凸起 + 镜头
+      roundRectPath(ctx, cx - 18.5 * k, btnY - 11.8 * k, 37 * k, 26.8 * k, 5 * k);
+      ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(cx - 5 * k, btnY - 8 * k); ctx.lineTo(cx - 2 * k, btnY - 12 * k);
-      ctx.lineTo(cx + 5 * k, btnY - 12 * k); ctx.lineTo(cx + 7 * k, btnY - 8 * k);
-      ctx.stroke();
+      ctx.moveTo(cx - 6 * k, btnY - 11.8 * k); ctx.lineTo(cx - 3.5 * k, btnY - 15 * k);
+      ctx.lineTo(cx + 3.5 * k, btnY - 15 * k); ctx.lineTo(cx + 6 * k, btnY - 11.8 * k);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, btnY + 1.5 * k, 6.4 * k, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(20,24,32,0.55)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, btnY + 1.5 * k, 3.4 * k, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fill();
     }
   }
-  // home 横条
-  roundRectPath(ctx, canvasW / 2 - 60 * k, canvasH - 22 * k, 120 * k, 5 * k, 2.5 * k);
-  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  // home 横条：157×5pt 纯白、距底 27pt → 139×4.4、距底 24（画布单位）
+  roundRectPath(ctx, canvasW / 2 - 69.5 * k, canvasH - 28.4 * k, 139 * k, 4.4 * k, 2.2 * k);
+  ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.restore();
 }
@@ -757,8 +770,9 @@ export function drawHomeChrome(
   const dockEase = 1 - Math.pow(1 - dockP, 3);
   if (dockEase <= 0) return;
   const dockIconPx = L.dockIcon * k;
-  const dockGap = Math.max(14, L.cellW - L.dockIcon) * k;
-  const dockPadPx = L.dockPad * k;
+  const dockGap = L.dockGap * k;
+  const dockPadPx = L.dockPadX * k;
+  const dockPadYPx = L.dockPadY * k;
   const dockW = dockIconPx * 4 + dockGap * 3 + dockPadPx * 2;
   const dockHpx = L.dockH * k;
   const dockX = (canvasW - dockW) / 2;
@@ -794,24 +808,40 @@ export function drawHomeChrome(
   ctx.restore();
   HOME_DOCK_ICONS.forEach((def, i) => {
     const x = dockX + dockPadPx + i * (dockIconPx + dockGap);
-    drawAppIcon(ctx, def, x, dockY + dockPadPx, dockIconPx, dockEase * dim, 1);
+    drawAppIcon(ctx, def, x, dockY + dockPadYPx, dockIconPx, dockEase * dim, 1);
   });
+  // 分页点 + 主屏横条，和屏幕预览同一套。
+  ctx.save();
+  ctx.globalAlpha = clamp01(dockEase * dim);
+  const dotsY = dockY - 37.5 * k;
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath();
+    ctx.arc(canvasW / 2 + (i - 2) * 15 * k, dotsY, 3.5 * k, 0, Math.PI * 2);
+    ctx.fillStyle = i === 2 ? "#ffffff" : "rgba(255,255,255,0.45)";
+    ctx.fill();
+  }
+  roundRectPath(ctx, canvasW / 2 - 69.5 * k, canvasH - 28.4 * k, 139 * k, 4.4 * k, 2.2 * k);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.restore();
 }
 
 export async function recordWallpaperPreview(opts: ViewerRecordOptions): Promise<Blob> {
   const { doc } = opts;
   const durationSec = opts.durationSec ?? 4;
   const fps = opts.fps ?? 30;
-  const width = opts.width ?? 1080;
-  const videoBitsPerSecond = opts.videoBitsPerSecond ?? 5_000_000;
+  const width = opts.width ?? 540;
+  const videoBitsPerSecond = opts.videoBitsPerSecond ?? 1_500_000;
 
   const projectId: string = doc?.meta?.id;
   const docW: number = doc?.meta?.width || 390;
   const docH: number = doc?.meta?.height || 844;
-  const height = Math.round((width * docH) / docW);
+  const height = Math.max(2, Math.round((width * docH) / docW / 2) * 2); // H.264 高度取偶数
   const background: string = doc?.meta?.background || "#000000";
 
-  const isGyro = !!doc?.meta?.gyroEnabled;
+  // 和导出/设备预览同一判定（meta 或深景层/视差表），不然录制读
+  // floating 旧文档、导出读 wallpaper，位置大小对不上。
+  const isGyro = !!doc?.meta?.gyroEnabled || docHasDepthGyro(doc);
   const bgLayers: AnyLayer[] = doc?.docs?.background?.layers || [];
   const floatLayers: AnyLayer[] = isGyro
     ? doc?.docs?.wallpaper?.layers || []

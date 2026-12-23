@@ -16,6 +16,18 @@ export function sanitizeFilename(name: string): string {
   return safeExt ? `${safeBase}.${safeExt}` : safeBase;
 }
 
+// 存进共享 assets/ 的文件名必须唯一：中文文件名洗完都变成 _.png、相册选图常都叫 image.png，
+// 不加唯一后缀的话后一张会盖掉前一张，两个图层预览就变成同一张。
+export function uniqueAssetFilename(safe: string): string {
+  const name = safe || 'image.png';
+  const dot = name.lastIndexOf('.');
+  let base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  if (!/[a-z0-9]/i.test(base)) base = 'image';
+  const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return `${base}-${suffix}${ext}`;
+}
+
 export async function dataURLToBlob(dataURL: string): Promise<Blob> {
   const [meta, data] = dataURL.split(',');
   const isBase64 = /;base64$/i.test(meta);

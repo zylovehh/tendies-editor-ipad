@@ -21,15 +21,17 @@ export function rgbaOf(color: string, alpha: number): string {
 }
 
 /** 玻璃字身渐变停靠点：[位置, 不透明度]，颜色用用户调的时钟色。
- * 照系统液态玻璃：字身大部分是低不透明的银白、透出壁纸，
- * 只有上沿和下沿回光；太实就成了纯白实字、太灰就蒙。 */
+ * 照系统液态玻璃：字身是实心的磨砂玻璃，银白半透、壁纸颜色透进来
+ * 被糊住，上沿最亮、中间透一点、下沿回光。中间不透明度不能太低，
+ * 低了就只剩描边、成空心字（2026-12-21 哥哥看截图指出不像液态，
+ * 根子就是中间只有 0.07）；太实又成纯白实字，没玻璃感。 */
 export const GLASS_STOPS: Array<[number, number]> = [
-  [0, 0.55],
-  [0.1, 0.3],
-  [0.32, 0.11],
-  [0.58, 0.07],
-  [0.84, 0.16],
-  [1, 0.38],
+  [0, 0.88],
+  [0.1, 0.66],
+  [0.3, 0.45],
+  [0.55, 0.38],
+  [0.82, 0.48],
+  [1, 0.7],
 ];
 
 // 时钟字体样式（照系统锁屏自定义那套：几种字形可选）：
@@ -44,7 +46,8 @@ export const CLOCK_STYLES: ClockStyle[] = [
   { id: "mono", name: "等宽", fontFamily: "ui-monospace, Menlo, monospace", sampleWeight: 700 },
 ];
 export function clockStyleById(id: string): ClockStyle {
-  return CLOCK_STYLES.find((s) => s.id === id) ?? CLOCK_STYLES[0];
+  // 兜底用默认体（真机时钟是默认无衬线，不是圆体）。
+  return CLOCK_STYLES.find((s) => s.id === id) ?? CLOCK_STYLES.find((s) => s.id === "default") ?? CLOCK_STYLES[0];
 }
 
 /** CSS 版玻璃渐变（background-clip:text 裁到字形上）。 */
@@ -53,14 +56,15 @@ export function glassTextGradient(color: string): string {
   return `linear-gradient(180deg, ${stops})`;
 }
 
-/** 顶部镜面高光渐变：只亮上沿一小截，下边全透。 */
+/** 顶部镜面高光渐变：只亮上沿一小截，下边全透。字身填实后高光收一点，
+ * 不然上沿一片死白、跟字身断层。 */
 export function glassHighlightGradient(): string {
-  return "linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.35) 14%, rgba(255,255,255,0) 34%)";
+  return "linear-gradient(180deg, rgba(255,255,255,0.75) 0%, rgba(255,255,255,0.28) 14%, rgba(255,255,255,0) 32%)";
 }
 
 /** 底部回光渐变：只亮下沿一小截（玻璃下边缘折射回的光）。 */
 export function glassBottomGradient(): string {
-  return "linear-gradient(180deg, rgba(255,255,255,0) 72%, rgba(255,255,255,0.28) 90%, rgba(255,255,255,0.85) 100%)";
+  return "linear-gradient(180deg, rgba(255,255,255,0) 78%, rgba(255,255,255,0.18) 92%, rgba(255,255,255,0.5) 100%)";
 }
 
 /** 锁屏日期照系统中文：12月15日周二 · 丙午年冬月初七（农历用 Intl 中国历算）。 */

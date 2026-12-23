@@ -80,7 +80,8 @@ async function fetchWithRetry(url: string, init: RequestInit, timeoutMs: number)
 export async function nsSave(
   projectId: string,
   path: string,
-  data: string | Blob | ArrayBuffer
+  data: string | Blob | ArrayBuffer,
+  opts?: { verify?: boolean }
 ): Promise<{ size: number }> {
   assertSafeProjectId(projectId);
   assertSafePath(path);
@@ -88,15 +89,26 @@ export async function nsSave(
   if (isNativeLocalAvailable()) {
     const ok = await saveToNativeLocal(projectId, path, buf);
     if (!ok) throw new NativeStorageError("bridge_save_failed", `桥接保存失败: ${path}`);
+    // 原生只在写盘成功后回 true。批量导入的素材/原包不逐个读回整文件校验
+    // （13 个包上千个素材，逐个读回等于把全部数据再搬一遍，是导入慢的主因之一）；
+    // project.json 等关键小文件仍走默认读回校验。
+    if (opts?.verify === false) return { size: buf.byteLength };
     // 桥接写盘后用 GET 读回校验（GET 无请求体，老 WebKit 可达）
-    const back = await nsLoadBytesIfExists(projectId, path);
+    // 回读重试：桥回复与写盘落定之间可能差一拍，大文件尤其明显；
+    // 等几拍再判失败，别把写成了的文件报成校验失败。
+    let back: ArrayBuffer | null = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      back = await nsLoadBytesIfExists(projectId, path);
+      if (back && back.byteLength === buf.byteLength) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
     if (!back || back.byteLength !== buf.byteLength) {
       throw new NativeStorageError("save_verify_failed", `保存后校验失败: ${path}（写入 ${buf.byteLength}，回读 ${back?.byteLength ?? "?"}）`);
     }
     return { size: back.byteLength };
   }
   const resp = await fetchWithRetry(
-    "cap://app/storage/save",
+    `${window.location.protocol}//app/storage/save`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -124,7 +136,7 @@ export async function nsSaveBytes(projectId: string, path: string, buf: ArrayBuf
 export async function nsLoadBytes(projectId: string, path: string): Promise<ArrayBuffer> {
   assertSafeProjectId(projectId);
   assertSafePath(path);
-  const url = `cap://app/storage/load?projectId=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path)}`;
+  const url = `${window.location.protocol}//app/storage/load?projectId=${encodeURIComponent(projectId)}&path=${encodeURIComponent(path)}`;
   let resp: Response;
   try {
     resp = await fetchOnce(url, { method: "GET" }, READ_TIMEOUT_MS);
@@ -163,7 +175,7 @@ export async function nsLoadBytesIfExists(projectId: string, path: string): Prom
 export async function nsList(projectId: string): Promise<string[]> {
   assertSafeProjectId(projectId);
   const resp = await fetchWithRetry(
-    `cap://app/storage/list?projectId=${encodeURIComponent(projectId)}`,
+    `${window.location.protocol}//app/storage/list?projectId=${encodeURIComponent(projectId)}`,
     { method: "GET" },
     READ_TIMEOUT_MS
   );
@@ -184,7 +196,7 @@ export async function nsDelete(projectId: string, path: string): Promise<void> {
     return;
   }
   const resp = await fetchWithRetry(
-    "cap://app/storage/delete",
+    `${window.location.protocol}//app/storage/delete`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -217,5 +229,5 @@ export async function nsSaveVerified(
 // 共享图片地址：<img> 直接用 cap://app/local/... 读，路径就是共享 assets/，不需要按画布猜。
 export function nsAssetUrl(projectId: string, filename: string): string {
   const safe = filename.split("/").pop() || filename;
-  return `cap://app/local/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(safe)}`;
+  return `${window.location.protocol}//app/local/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(safe)}`;
 }

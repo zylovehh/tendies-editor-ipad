@@ -135,6 +135,29 @@ export default function HomeScreen({
 
       <div className="flex-1" />
 
+      {/* 分页点：Dock 上方一排小点，照真机（5 点，距 Dock 顶约 43pt）。 */}
+      <div
+        data-home-page-dots
+        className="flex justify-center"
+        style={{
+          gap: 8 * uiScale,
+          paddingBottom: 34 * uiScale,
+          opacity: dockEase,
+          transform: `translateY(${(1 - dockEase) * (L.dockH + L.bottomPad + 16)}px)`,
+        }}
+      >
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span
+            key={i}
+            className="rounded-full"
+            style={{
+              width: 7 * uiScale, height: 7 * uiScale,
+              background: i === 2 ? "#ffffff" : "rgba(255,255,255,0.45)",
+            }}
+          />
+        ))}
+      </div>
+
       {/* Dock：毛玻璃底 + 四个图标，无名称 */}
       <div
         className="flex justify-center"
@@ -149,8 +172,8 @@ export default function HomeScreen({
           className="grid"
           style={{
             gridTemplateColumns: `repeat(4, ${L.dockIcon}px)`,
-            gap: Math.max(14, L.cellW - L.dockIcon),
-            padding: L.dockPad,
+            gap: L.dockGap,
+            padding: `${L.dockPadY}px ${L.dockPadX}px`,
             borderRadius: L.dockH * 0.38,
             // 液态玻璃浮条（照真机截图）：很透、透壁纸，边缘一圈亮高光，
             // 上沿最亮、底部一点暗色调压住图标。真折射 WKWebView 做不了，
@@ -166,6 +189,19 @@ export default function HomeScreen({
           ))}
         </div>
       </div>
+
+      {/* 主屏底部横条：和锁屏同一条（157×5pt 纯白、距底 27pt），
+          解锁落位后在 Dock 下方。 */}
+      <div
+        data-home-homebar
+        className="absolute left-1/2 rounded-full bg-white"
+        style={{
+          width: 139 * uiScale, height: 4.4 * uiScale,
+          bottom: 24 * uiScale,
+          transform: "translateX(-50%)",
+          opacity: dockEase,
+        }}
+      />
     </div>
   );
 }

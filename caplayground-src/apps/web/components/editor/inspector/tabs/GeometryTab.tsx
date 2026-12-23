@@ -17,6 +17,8 @@ import { useLocalStorage } from "@/hooks/use-local-storage";
 import { useEditor } from "../../editor-context";
 import { getParentAbsContextFor } from "../../canvas-preview/utils/coordinates";
 import { clamp } from "@/lib/utils";
+import { shiftAnimationValues } from "@/lib/editor/shift-animations";
+import { hasJumpAnimation } from "@/lib/jump";
 
 interface GeometryTabProps extends InspectorTabProps {
   disableRotX: boolean;
@@ -56,7 +58,7 @@ export function GeometryTab({
   const [showGeometryResize] = useLocalStorage<boolean>("caplay_settings_show_geometry_resize", false);
   const [showAlignButtons] = useLocalStorage<boolean>("caplay_settings_show_align_buttons", false);
   const [alignTarget, setAlignTarget] = useLocalStorage<'root' | 'parent'>("caplay_settings_align_target", 'parent');
-  const { doc, viewScale } = useEditor();
+  const { doc, viewScale, dragJumpLayer } = useEditor();
   // 当前尺寸的坐标缩放：几何页签显示的是当前尺寸的数值（画布上看到的），
   // 填进去的数写回原文档前要除以它换算回画布坐标（X/宽除 sx、Y/高除 sy）；
   // 旋转、缩放、透明度这些不按尺寸变，不用换算。
@@ -75,23 +77,22 @@ export function GeometryTab({
     delete editBaselineRef.current[key];
     return typeof v === 'number' ? v : fallback;
   };
-  const shiftAnimations = (shifts: Array<{ keyPath: string; delta: number }>): any[] | null => {
-    const anims = (selectedBase as any)?.animations;
-    if (!Array.isArray(anims)) return null;
-    let changed = false;
-    const next = anims.map((a: any) => {
-      if (!a?.enabled || !Array.isArray(a.values) || a.values.length === 0) return a;
-      const shift = shifts.find((s) => s.delta !== 0 && (a.keyPath === s.keyPath || (s.keyPath === 'position.x' && a.keyPath === 'position') || (s.keyPath === 'position.y' && a.keyPath === 'position')));
-      if (!shift) return a;
-      changed = true;
-      if (a.keyPath === 'position') {
-        return { ...a, values: (a.values as any[]).map((v: any) => (v && typeof v === 'object' && 'x' in v && 'y' in v) ? { ...v, x: shift.keyPath === 'position.x' ? v.x + shift.delta : v.x, y: shift.keyPath === 'position.y' ? v.y + shift.delta : v.y } : v) };
-      }
-      return { ...a, values: (a.values as any[]).map((v: any) => (typeof v === 'number' ? v + shift.delta : v)) };
-    });
-    return changed ? next : null;
-  };
+  const shiftAnimations = (shifts: Array<{ keyPath: string; delta: number }>): any[] | null =>
+    shiftAnimationValues((selectedBase as any)?.animations, shifts);
   const commitGeometry = (patch: Partial<AnyLayer>, shifts: Array<{ keyPath: string; delta: number }>) => {
+    // 跳跃图层在状态里改位置（微调/输入框/对齐）：走拖动定起点/落点
+    // 那条路，不然位置写进状态覆盖、跟跳跃关键帧打架，松手弹回老地方。
+    // shifts 里的差值就是文档坐标的挪动量；基础状态 dragJumpLayer
+    // 不接，落回下面普通平移。
+    if (
+      hasJumpAnimation(selectedBase) &&
+      shifts.length > 0 &&
+      shifts.every((s) => s.keyPath === 'position.x' || s.keyPath === 'position.y')
+    ) {
+      const dx = shifts.find((s) => s.keyPath === 'position.x')?.delta ?? 0;
+      const dy = shifts.find((s) => s.keyPath === 'position.y')?.delta ?? 0;
+      if (dragJumpLayer(selected.id, dx, dy)) return;
+    }
     const shifted = shiftAnimations(shifts);
     if (shifted) {
       if (inState) {
@@ -131,6 +132,32 @@ export function GeometryTab({
       </Button>
     </div>
   );
+
+  // 宽度/高度微调：点一下加减 1（画布上看到的尺寸，写回前按当前尺寸换算），最小 1。
+  const nudgeSize = (axis: 'w' | 'h', delta: number) => {
+    const s = axis === 'w' ? (viewScale?.sx ?? 1) : (viewScale?.sy ?? 1);
+    const next = Math.max(1 / s, round2(selected.size[axis] + delta / s));
+    updateLayer(selected.id, { size: { ...selected.size, [axis]: next } as any });
+  };
+  const sizeStepButtons = (axis: 'w' | 'h', disabled: boolean) => (
+    <div className="caplay-step-btn flex items-center gap-1">
+      <Button variant="outline" size="icon" className="h-6 w-8 shrink-0 px-0" disabled={disabled} onClick={() => nudgeSize(axis, -1)} title="减 1">
+        <Minus className="h-3 w-3" />
+      </Button>
+      <Button variant="outline" size="icon" className="h-6 w-8 shrink-0 px-0" disabled={disabled} onClick={() => nudgeSize(axis, 1)} title="加 1">
+        <Plus className="h-3 w-3" />
+      </Button>
+    </div>
+  );
+  // 缩放微调：点一下加减 1%，关键帧动画跟着平移。
+  const nudgeScale = (deltaPercent: number) => {
+    const current = typeof selected.scale === 'number' ? selected.scale : 1;
+    const next = clamp(Math.round(current * 100) + deltaPercent, 0, 400) / 100;
+    commitGeometry({ scale: next }, [
+      { keyPath: 'transform.scale', delta: next - current },
+      { keyPath: 'transform.scale.xy', delta: next - current },
+    ]);
+  };
 
   const alignLayer = (horizontalAlign?: 'left' | 'center' | 'right', verticalAlign?: 'top' | 'center' | 'bottom') => {
     const key = doc?.activeCA ?? 'floating';
@@ -211,10 +238,11 @@ export function GeometryTab({
           </AlertDescription>
         </Alert>
       )}
-      <div className="grid grid-cols-2 gap-x-1.5 gap-y-3">
-        <div className="space-y-1">
-          <Label htmlFor="pos-x">X</Label>
-          <Input id="pos-x" type="number" step="0.01" value={getBuf('pos-x', fmt2(selected.position.x * (viewScale?.sx ?? 1)))}
+      <div className="grid grid-cols-2 gap-x-1.5 gap-y-2">
+        <div className="col-span-2 grid grid-cols-3 gap-x-1 gap-y-1">
+        <div className="space-y-0.5 min-w-0">
+          <Label htmlFor="pos-x" className="text-[11px] leading-3">X</Label>
+          <Input id="pos-x" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-x', fmt2(selected.position.x * (viewScale?.sx ?? 1)))}
             onChange={(e) => {
               captureBaseline('pos-x', selected.position.x * (viewScale?.sx ?? 1));
               setBuf('pos-x', e.target.value);
@@ -235,9 +263,9 @@ export function GeometryTab({
             }} />
           {stepButtons('x')}
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="pos-y">Y</Label>
-          <Input id="pos-y" type="number" step="0.01" value={getBuf('pos-y', fmt2(selected.position.y * (viewScale?.sy ?? 1)))}
+        <div className="space-y-0.5 min-w-0">
+          <Label htmlFor="pos-y" className="text-[11px] leading-3">Y</Label>
+          <Input id="pos-y" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-y', fmt2(selected.position.y * (viewScale?.sy ?? 1)))}
             onChange={(e) => {
               captureBaseline('pos-y', selected.position.y * (viewScale?.sy ?? 1));
               setBuf('pos-y', e.target.value);
@@ -258,9 +286,9 @@ export function GeometryTab({
             }} />
           {stepButtons('y')}
         </div>
-        <div className="space-y-1 col-span-2">
-          <Label htmlFor="pos-z">Z</Label>
-          <Input id="pos-z" type="number" step="0.01" value={getBuf('pos-z', fmt2(selected.zPosition))}
+        <div className="space-y-0.5 min-w-0">
+          <Label htmlFor="pos-z" className="text-[11px] leading-3">Z</Label>
+          <Input id="pos-z" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-z', fmt2(selected.zPosition))}
             onChange={(e) => {
               captureBaseline('pos-z', selected.zPosition ?? 0);
               setBuf('pos-z', e.target.value);
@@ -280,6 +308,7 @@ export function GeometryTab({
               clearBuf('pos-z');
             }} />
           {stepButtons('z')}
+        </div>
         </div>
         {showAlignButtons && (
           <div className="space-y-1 col-span-2">
@@ -379,6 +408,7 @@ export function GeometryTab({
               updateLayer(selected.id, { size: { ...selected.size, w: num / (viewScale?.sx ?? 1) } as any });
               clearBuf('w');
             }} />
+          {sizeStepButtons('w', selected.type === 'text' && (((selected as any).wrapped ?? 1) as number) !== 1)}
           <div className="flex items-center gap-1">
             {showGeometryResize && (
               <>
@@ -443,6 +473,7 @@ export function GeometryTab({
               updateLayer(selected.id, { size: { ...selected.size, h: num / (viewScale?.sy ?? 1) } as any });
               clearBuf('h');
             }} />
+          {sizeStepButtons('h', selected.type === 'text')}
           <div className="flex items-center gap-1">
             {showGeometryResize && (
               <>
@@ -511,7 +542,7 @@ export function GeometryTab({
               }}
             />
             <Input
-              className="w-24 h-8 text-right"
+              className="w-14 shrink-0 h-8 text-right px-1"
               type="number"
               min={0}
               step={1}
@@ -538,26 +569,34 @@ export function GeometryTab({
               }}
             />
             <span className="text-xs text-muted-foreground">%</span>
+            <div className="caplay-step-btn flex items-center gap-1 shrink-0">
+              <Button variant="outline" size="icon" className="h-6 w-8 shrink-0 px-0" onClick={() => nudgeScale(-1)} title="缩放减 1%">
+                <Minus className="h-3 w-3" />
+              </Button>
+              <Button variant="outline" size="icon" className="h-6 w-8 shrink-0 px-0" onClick={() => nudgeScale(1)} title="缩放加 1%">
+                <Plus className="h-3 w-3" />
+              </Button>
+            </div>
           </div>
         </div>
         <div className="space-y-1 col-span-2">
           <Label>旋转（度）</Label>
-          <div className="flex justify-around items-center py-2">
-            <RotationKnob
+          <div className="flex justify-around items-center py-1">
+            <RotationKnob size={60}
               label="X"
               value={Number(fmt0((selected as any).rotationX)) || 0}
               disabled={disableRotX}
               onChange={(v) => { captureBaseline('rot-x', (selected as any).rotationX ?? 0); updateLayerTransient(selected.id, { rotationX: v as any } as any); }}
               onChangeEnd={(v) => { const nv = Number(v) || 0; const baseline = takeBaseline('rot-x', nv); commitGeometry({ rotationX: nv as any } as any, [{ keyPath: 'transform.rotation.x', delta: round2(nv - baseline) }]); }}
             />
-            <RotationKnob
+            <RotationKnob size={60}
               label="Y"
               value={Number(fmt0((selected as any).rotationY)) || 0}
               disabled={disableRotY}
               onChange={(v) => { captureBaseline('rot-y', (selected as any).rotationY ?? 0); updateLayerTransient(selected.id, { rotationY: v as any } as any); }}
               onChangeEnd={(v) => { const nv = Number(v) || 0; const baseline = takeBaseline('rot-y', nv); commitGeometry({ rotationY: nv as any } as any, [{ keyPath: 'transform.rotation.y', delta: round2(nv - baseline) }]); }}
             />
-            <RotationKnob
+            <RotationKnob size={60}
               label="Z"
               value={Number(fmt0(selected.rotation)) || 0}
               disabled={disableRotZ}

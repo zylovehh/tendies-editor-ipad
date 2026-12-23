@@ -18,6 +18,7 @@ import { getProject } from "@/lib/storage";
 import { TimelineProvider } from "@/context/TimelineContext";
 import { cn } from "@/lib/utils";
 import { assetCache } from "@/hooks/use-asset-url";
+import { viewerBuild } from "@/lib/viewer-version";
 
 // 双击图层打开详情页的接线：监听 context 里的请求号，收到就按现有导航走——
 // 手机竖屏切到检查器屏（和 MenuBar 右边按钮、检查器药丸按钮同一条路），
@@ -43,7 +44,7 @@ export default function EditorPage() {
     ? window.location.pathname.split("/").filter(Boolean).pop()
     : undefined) || params?.id;
   const [meta, setMeta] = useState<{ id: string; name: string; width: number; height: number; background?: string } | null>(null);
-  const [uiDensity] = useLocalStorage<'default' | 'compact'>("caplay_settings_ui_density", 'default');
+  const [uiDensity] = useLocalStorage<'default' | 'compact'>("caplay_settings_ui_density", 'compact');
   const [leftWidth, setLeftWidth] = useLocalStorage<number>("caplay_panel_left_width", 260);
   const [rightWidth, setRightWidth] = useLocalStorage<number>("caplay_panel_right_width", 320);
   const [autoClosePanels] = useLocalStorage<boolean>("caplay_settings_auto_close_panels", true);
@@ -52,12 +53,17 @@ export default function EditorPage() {
   const [showRight, setShowRight] = useState(true);
 
   const [isViewMode, setIsViewMode] = useState(false);
+  // 预览从哪来：projects=壁纸坊项目页，editor=壁纸坊编辑页，
+  // viewer-projects=壁纸坊里打开的查看器图库；没有就是查看器 App 本身。
+  // 返回键按来源回原处，不把壁纸坊用户扔进查看器图库回不来。
+  const [viewFrom, setViewFrom] = useState<string | null>(null);
   // 只看模式：从查看器点进来（?view=1）时不显示编辑面板，只看画布。
   // 用 window.location.search 读参数，不用 useSearchParams（静态导出下它会挂起）。
   useEffect(() => {
     try {
       const q = new URLSearchParams(window.location.search);
       setIsViewMode(q.get("view") === "1");
+      setViewFrom(q.get("from"));
     } catch {}
   }, []);
 
@@ -102,7 +108,6 @@ export default function EditorPage() {
     const apply = () => {
       const matches = mq.matches;
       setIsWideDesktop(matches);
-
       if (autoClosePanels) {
         if (matches) {
           setShowLeft(true);
@@ -205,7 +210,13 @@ export default function EditorPage() {
         <TimelineProvider>
           <ViewerPreview
             projectName={meta?.name ?? "壁纸"}
-            onBack={() => { window.location.href = "/viewer"; }}
+            inEditor={viewFrom === "projects" || viewFrom === "editor" || viewFrom === "viewer-projects"}
+            onBack={() => {
+              if (viewFrom === "projects") window.location.href = "/projects.html";
+              else if (viewFrom === "editor") window.location.href = `/editor/${projectId}`;
+              else if (viewFrom === "viewer-projects") window.location.href = "/viewer.html?from=projects";
+              else window.location.href = `/viewer?v=${viewerBuild()}`;
+            }}
           />
         </TimelineProvider>
       </EditorProvider>
@@ -288,7 +299,7 @@ export default function EditorPage() {
                 {showLeft && (
                   <>
                     {/* 左栏：图层 + 状态合并成一个液态玻璃卡片，中间一条分隔线，不再分两张卡片、不用分隔条拖拽 */}
-                    <div className="caplay-glass caplay-no-right-border h-full max-h-full min-h-0 flex-shrink-0 overflow-hidden" style={{ width: effLeftWidth }}>
+                    <div data-layers-pane className="caplay-glass caplay-no-right-border h-full max-h-full min-h-0 flex-shrink-0 overflow-hidden" style={{ width: effLeftWidth }}>
                       <div ref={leftPaneRef} className="h-full max-h-full min-h-0 flex flex-col overflow-hidden">
                         <div className="flex-1 min-h-0 overflow-hidden">
                           <LayersPanel bare />
@@ -351,7 +362,7 @@ export default function EditorPage() {
                       aria-label="调整右栏宽度"
                     />
 
-                    <div className="caplay-glass min-h-0 flex-shrink-0 overflow-hidden" style={{ width: effRightWidth }}>
+                    <div data-inspector-pane className="caplay-glass relative min-h-0 flex-shrink-0 overflow-hidden" style={{ width: effRightWidth }}>
                       <Inspector />
                     </div>
                   </>

@@ -26,9 +26,9 @@ import Moveable from "react-moveable";
 import { useTimeline } from "@/context/TimelineContext";
 import DevicePreview, { ROTATE_MS, type RotatePhase } from "./device-preview/DevicePreview";
 import TimelineControls from "./timeline/TimelineControls";
-import { VARIANTS, type VariantId } from "@/lib/dual-size-export";
+import { type VariantId } from "@/lib/dual-size-export";
 
-export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, swayPlaying = false, screenSwipeUnlock = false, onPhoneStateChange, autoUnlockSignal = 0, autoLockSignal = 0, autoSleepSignal = 0, autoWakeSignal = 0 }: {
+export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, swayPlaying = false, screenSwipeUnlock = false, onPhoneStateChange, autoUnlockSignal = 0, autoLockSignal = 0, autoSleepSignal = 0, autoWakeSignal = 0, hideHomeScreen = false, tiltParallax = false }: {
   defaultShowPreview?: boolean;
   hideChrome?: boolean;
   // 查看器只看模式：swayPlaying 为真时壁纸左右晃（视差动起来），锁屏不动；
@@ -42,6 +42,10 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
   autoLockSignal?: number;
   autoSleepSignal?: number;
   autoWakeSignal?: number;
+  // 查看器四态：解锁态隐藏桌面层，主屏态显示。
+  hideHomeScreen?: boolean;
+  // 查看器倾斜视差：左右倾斜手机，壁纸前后层错开（真陀螺仪，不是自动晃）。
+  tiltParallax?: boolean;
 } = {}) {
   const ref = useRef<HTMLDivElement | null>(null);
   const {
@@ -65,7 +69,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
   const { pan, setPan, isPanning, setIsPanning, panDragRef } = useCanvasPan();
   const [useGyroControls, setUseGyroControls] = useState(false);
   // 晃动时陀螺仪视差也要开（陀螺仪壁纸靠视差组动，非陀螺仪壁纸靠下面容器位移）。
-  const gyroActive = useGyroControls || swayPlaying;
+  const gyroActive = useGyroControls || swayPlaying || tiltParallax;
   // 晃动：非陀螺仪壁纸直接位移背景/浮动两层容器（不走 React 重渲染，60fps 也不卡）。
   const bgSwayRef = useRef<HTMLDivElement | null>(null);
   const floatSwayRef = useRef<HTMLDivElement | null>(null);
@@ -107,6 +111,40 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
       swayStartRef.current = null;
     };
   }, [swayPlaying, doc?.meta.gyroEnabled]);
+  // 倾斜视差：听手机姿态，左右倾（gamma）为主、前后倾（beta）为辅，
+  // 陀螺仪壁纸走视差组，普通壁纸直接位移前后两层容器（和自动晃同一套位移量）。
+  useEffect(() => {
+    if (!tiltParallax) return;
+    let raf = 0;
+    let pending: { x: number; y: number } | null = null;
+    const apply = () => {
+      raf = 0;
+      if (!pending) return;
+      const { x, y } = pending;
+      if (doc?.meta.gyroEnabled) {
+        setGyroX(x);
+        setGyroY(y * 0.5);
+      } else {
+        if (bgSwayRef.current) bgSwayRef.current.style.transform = `translate(${x * 15}px, 0px)`;
+        if (floatSwayRef.current) floatSwayRef.current.style.transform = `translate(${x * 30}px, ${y * 8}px)`;
+      }
+    };
+    const onOrient = (e: DeviceOrientationEvent) => {
+      if (e.gamma == null && e.beta == null) return;
+      const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+      pending = { x: clamp((e.gamma ?? 0) / 22), y: clamp(((e.beta ?? 45) - 45) / 22) };
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
+    window.addEventListener("deviceorientation", onOrient);
+    return () => {
+      window.removeEventListener("deviceorientation", onOrient);
+      if (raf) cancelAnimationFrame(raf);
+      if (bgSwayRef.current) bgSwayRef.current.style.transform = "";
+      if (floatSwayRef.current) floatSwayRef.current.style.transform = "";
+      setGyroX(0);
+      setGyroY(0);
+    };
+  }, [tiltParallax, doc?.meta.gyroEnabled]);
   // 查看器只看模式（?view=1）默认进锁屏预览（DevicePreview），直接看锁屏效果。
   const [showPreview, setShowPreview] = useState(defaultShowPreview);
   // 横竖屏旋转动画：切尺寸在竖屏和横屏之间换时，设备框先转出去（旧框转 90°+缩到 0.55），
@@ -141,6 +179,23 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
       }, ROTATE_MS);
     }, ROTATE_MS);
   };
+  // 设备尺寸 dock 只在检查器左边竖列（用户 2026-12-23 定，画布下边横排
+  // 已移除）。检查器 dock 点尺寸喊 caplay:variant-switch，这里接住走
+  // 同一套转屏动画，并回 handled，免得检查器再直接切一遍。
+  const handleVariantClickRef = useRef(handleVariantClick);
+  handleVariantClickRef.current = handleVariantClick;
+  useEffect(() => {
+    const onSwitch = (e: Event) => {
+      const detail = (e as CustomEvent<{ id: VariantId; handled: boolean }>).detail;
+      if (!detail) return;
+      detail.handled = true;
+      handleVariantClickRef.current(detail.id);
+    };
+    window.addEventListener("caplay:variant-switch", onSwitch as EventListener);
+    return () => {
+      window.removeEventListener("caplay:variant-switch", onSwitch as EventListener);
+    };
+  }, []);
   const [gyroY, setGyroY] = useState(0);
   const [gyroX, setGyroX] = useState(0);
   const [SNAP_THRESHOLD] = useLocalStorage<number>("caplay_settings_snap_threshold", 12);
@@ -432,7 +487,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
     <div className="flex h-full w-full flex-col">
     <Card
       ref={ref}
-      className={`relative w-full flex-1 min-h-0 overflow-hidden p-0 ${isPanning ? 'cursor-grabbing' : ''}`}
+      className={`relative w-full flex-1 min-h-0 overflow-hidden p-0 border-0 rounded-none shadow-none bg-transparent ${isPanning ? 'cursor-grabbing' : ''}`}
       data-tour-id="canvas"
       onDragOver={(e) => {
         e.preventDefault();
@@ -511,7 +566,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
         style={{ background: "repeating-conic-gradient(#0b1220 0% 25%, #1f2937 0% 50%) 50% / 20px 20px" }}
         onClick={() => selectLayer(null)}
       />
-      <DevicePreview showPreview={showPreview} setPreviewLayers={setPreviewLayers} scale={showPreview ? previewFitScale * userScale : scale} screenSwipeUnlock={screenSwipeUnlock} onPhoneStateChange={onPhoneStateChange} autoUnlockSignal={autoUnlockSignal} autoLockSignal={autoLockSignal} autoSleepSignal={autoSleepSignal} autoWakeSignal={autoWakeSignal} rotatePhase={rotatePhase} rotateDir={rotateDir}>
+      <DevicePreview showPreview={showPreview} setPreviewLayers={setPreviewLayers} scale={showPreview ? previewFitScale * userScale : scale} screenSwipeUnlock={screenSwipeUnlock} onPhoneStateChange={onPhoneStateChange} autoUnlockSignal={autoUnlockSignal} autoLockSignal={autoLockSignal} autoSleepSignal={autoSleepSignal} autoWakeSignal={autoWakeSignal} hideHomeScreen={hideHomeScreen} rotatePhase={rotatePhase} rotateDir={rotateDir}>
         {/* 编辑态不画设备框：画布就是网格线底上的画布，方便对齐图层；
             设备框只在锁屏预览（DevicePreview）里出。尺寸切换器照样切尺寸，
             只是编辑态下画布是网格线、预览态下才是设备框。 */}
@@ -727,7 +782,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
       )}
       {/* Preview toggles (bottom-right) — 只看模式不显示，界面要干净只剩锁屏。 */}
       {!hideChrome && (
-      <div className="absolute flex flex-col left-2 top-2 z-10 gap-2 bg-white/80 dark:bg-gray-900/70 border border-gray-200 dark:border-gray-700 rounded-md px-1 py-1 shadow-sm">
+      <div data-canvas-preview-toggles className="absolute flex flex-col left-2 top-2 z-10 gap-2">
         {currentKey === 'wallpaper' && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -799,7 +854,7 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
 
       {/* Zoom controls — 只看模式不显示 */}
       {!hideChrome && (
-      <div className="absolute top-2 right-2 z-10 flex flex-col gap-2">
+      <div data-canvas-zoom className="absolute top-2 right-2 z-10 flex flex-col gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -880,35 +935,6 @@ export function CanvasPreview({ defaultShowPreview = false, hideChrome = false, 
       )}
     </Card>
 
-    {/* 尺寸切换器：画布下方一排分段按钮，切哪个尺寸，画布和预览就一起切到哪个尺寸。
-        只看模式不显示。切尺寸只改当前这套的显示，别的套不动（不像设置里切画布那样全套缩放）。
-        各尺寸的图片在图片页签“各尺寸图片”里单独设。
-        尺寸数字不在这里，挪到最顶上那条栏的正中间了（menu-bar.tsx 里 data-dimension-label）。
-        底栏只留五个切换按钮，整条栏水平居中，两边面板开着、收起来都居中，
-        跟着画布走、始终放在正中间。按钮收得很紧（px-2、11px 字、py-1）：
-        手机横屏 932×430 两栏都开着时画布列只有约 336px，胶囊最多约 320px，
-        五个按钮一排约 300px 才能塞进一排，绝不能换到两排（用户硬要求，
-        2026-12-09 V1.12.8 真机：两排 dock 还吃竖向空间、画布更小）。
-        内层胶囊仍允许换行，只兜极窄的底：iPad 竖屏画布列约 224px，
-        五个按钮无论如何塞不进一排，那里仍靠换行、不截断。 */}
-    {!hideChrome && (
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t bg-white/80 px-2 py-1.5 dark:bg-gray-900/70" data-variant-switcher>
-        <div className="flex flex-wrap justify-center rounded-full border border-gray-200 bg-white/60 p-0.5 dark:border-gray-700 dark:bg-gray-800/60">
-          {VARIANTS.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              onClick={() => handleVariantClick(v.id)}
-              aria-pressed={activeVariant === v.id}
-              disabled={rotatePhase !== "idle"}
-              className={`rounded-full px-2 py-1 text-[11px] font-medium whitespace-nowrap disabled:opacity-50 ${activeVariant === v.id ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    )}
     </div>
   );
 }

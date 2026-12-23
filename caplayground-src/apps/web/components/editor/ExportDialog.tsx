@@ -11,7 +11,7 @@ import { ArrowLeft, Star, Youtube } from "lucide-react";
 import { useEditor } from "./editor-context";
 import { getProject } from "@/lib/storage";
 import { isDuoCanvas, checkLayersUnionCover } from "@/lib/editor/duo-cover";
-import { exportVariantsFor, buildVariantDoc, copyTemplateIntoOutput, variantDef } from "@/lib/dual-size-export";
+import { exportVariantsFor, buildVariantDoc, copyTemplateIntoOutput, exportWallpaperFolderName, exportCaFolderName, variantDef } from "@/lib/dual-size-export";
 import { applyIssuanceMark } from "@/lib/issuance-mark";
 import type { VariantId } from "@/lib/dual-size-export";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -36,10 +36,6 @@ export function ExportDialog() {
   const [exportView, setExportView] = useState<"select" | "success">("select");
   const [exportFilename, setExportFilename] = useState("");
   const [exportLicense, setExportLicense] = useState<ExportLicense>("win97");
-  // 导出模式：原样直通（默认，导入时存了原包就用原包打标导出，场景数据一字不动）
-  // / 编辑导出（按当前编辑器图层重建）。没有原包时只有编辑导出可选。
-  const [exportMode, setExportMode] = useState<"passthrough" | "edit">("edit");
-  const [hasOriginal, setHasOriginal] = useState(false);
   // 导出前检查（D）：Duo 画布盖不住十字时先弹的提醒文案；null 表示没提醒。
   const [duoWarn, setDuoWarn] = useState<string | null>(null);
   const [duoPendingPlaintext, setDuoPendingPlaintext] = useState(false);
@@ -89,30 +85,6 @@ export function ExportDialog() {
       setExportFilename(doc.meta.name);
     }
   }, [exportOpen, doc?.meta.name]);
-
-  // 打开对话框时查一下项目里有没有导入时存下的原包（original.tendies）：
-  // 有就默认原样直通，没有就只有编辑导出可选。
-  useEffect(() => {
-    if (!exportOpen || !doc) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { nsLoadBytesIfExists } = await import("@/lib/native-storage");
-        const buf = await nsLoadBytesIfExists(doc.meta.id, "original.tendies");
-        if (cancelled) return;
-        const ok = !!buf && buf.byteLength > 0;
-        setHasOriginal(ok);
-        setExportMode(ok ? "passthrough" : "edit");
-      } catch {
-        if (!cancelled) {
-          setHasOriginal(false);
-          setExportMode("edit");
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exportOpen, doc?.meta.id]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -228,6 +200,9 @@ export function ExportDialog() {
             }
           }
         }
+        // 深景原图/深度图随包：导回编辑器能按原参数重新生成。
+        if (l.depthSource) { const n = String(l.depthSource).split("/").pop(); if (n) out.add(n); }
+        if (l.depthMap) { const n = String(l.depthMap).split("/").pop(); if (n) out.add(n); }
         if (Array.isArray(l.children)) walk(l.children);
       }
     };
@@ -261,10 +236,16 @@ export function ExportDialog() {
     const caDoc = (useDoc as any).docs[key];
     const { mainCaml, indexXml, assetManifest } = buildCaText((useDoc as any).meta, key, caDoc);
     const assets: Array<{ filename: string; data: ArrayBuffer }> = [];
+    const missing: string[] = [];
     for (const fn of referencedFilenamesForDoc(caDoc.layers || [])) {
       const buf = await readExportAsset((useDoc as any).meta.id, (useDoc as any).meta.name, fn);
-      if (buf) assets.push({ filename: fn, data: buf });
+      if (buf) assets.push({ filename: fn, data: buf }); else missing.push(fn);
     }
+    const optional = new Set<string>();
+    const collectOptional = (list: any[]) => { for (const l of list || []) { if (l.depthSource) optional.add(String(l.depthSource).split("/").pop() as string); if (l.depthMap) optional.add(String(l.depthMap).split("/").pop() as string); if (Array.isArray(l.children)) collectOptional(l.children); } };
+    collectOptional(caDoc.layers || []);
+    const fatal = missing.filter((fn) => !optional.has(fn));
+    if (fatal.length) throw new Error(`导出缺图片文件：${fatal.join("、")}，重新导入后再导出`);
     return { mainCaml, indexXml, assetManifest, assets };
   };
 
@@ -284,39 +265,22 @@ export function ExportDialog() {
         proj?.name ||
         doc.meta.name ||
         "Project";
-      const nameSafe = baseName.replace(/[^a-z0-9\-_]+/gi, "-");
+      const nameSafeRaw = baseName.replace(/[^a-z0-9\-_]+/gi, "-");
+      const nameSafe = /[a-z0-9]/i.test(nameSafeRaw) ? nameSafeRaw : "Custom";
       // 下载文件名保留中文，只洗路径非法字符（包内标识仍用 nameSafe）。
       const fileName = baseName.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[-.\s]+|[-.\s]+$/g, "") || "wallpaper";
-
-      // 原样直通：直接用导入时的原包打标导出，场景数据一字不动。
-      if (exportMode === "passthrough" && hasOriginal) {
-        try {
-          const { buildPassthroughTendiesBlob } = await import("@/lib/export-project-tendies");
-          const blob = await buildPassthroughTendiesBlob(doc.meta.id, { plaintext });
-          if (blob) {
-            if (!(await tryNativeExport(blob, `${fileName}.tendies`))) return false;
-            toast({
-              title: "导出成功",
-              description: plaintext
-                ? `明文 Tendies 文件 "${nameSafe}.tendies" 已下载（原样直通，未加密）。`
-                : `Tendies 文件 "${nameSafe}.tendies" 已下载（原样直通）。`,
-            });
-            return true;
-          }
-          // 原包拿不到了（老项目/存储丢失）→ 回退重建链路并提示。
-          toast({ title: "原包已丢失", description: "找不到导入时的原始包，这次已改用编辑导出。" });
-        } catch (e) {
-          console.warn("Passthrough export failed, falling back to rebuild", e);
-          toast({ title: "原包导出失败", description: "原样直通没走通，这次已改用编辑导出。" });
-        }
-      }
-
-      const isGyro = doc.meta.gyroEnabled ?? false;
+      const { gyroDepthExportDoc } = await import("@/lib/project-json");
+      // 深景/陀螺仪导单文件陀螺仪格式（照目录蜘蛛侠真机能动的包）：
+      // BACKGROUND/FLOATING 合并进 wallpaper 文档、gyro 模板 versions/0、
+      // ParameterizedCA + wantsDeviceMotion、style 里视差表驱动倾斜，
+      // 近景在 FLOATING 盖时钟。分层 LayeredAnimation 系统不喂陀螺仪
+      // （build70 深景包与哥特分层无视差，真机倾斜不动，2026-12-23 实证）。
+      const { doc: exportDoc, isGyro } = gyroDepthExportDoc(doc) as { doc: any; isGyro: boolean };
 
       // 本次导出要出的几套尺寸：只填一套图时就是画布本身那套（老行为）；
       // 哪套填了图就多出那套（多尺寸导出，见 lib/dual-size-export）。
       // 手动勾选：只打对话框里勾选的那几套，不勾的不打进包。
-      const variants = exportVariantsFor(doc as any, selectedVariantIds);
+      const variants = exportVariantsFor(exportDoc as any, selectedVariantIds);
       const sizeSuffix = variants[0].suffix;
       // 每套的文档：图层按画布比例缩过去，填了那套图片的图层换用那套的图。
       // 手机那套也要缩（Duo 画布 466×678 → 390×844），不然手机版 Background/Floating
@@ -324,7 +288,7 @@ export function ExportDialog() {
       // 单套时直接用原文档（老行为，不动）。
       const variantDocs = new Map<string, any>();
       if (variants.length > 1) {
-        for (const v of variants) variantDocs.set(v.suffix, buildVariantDoc(doc as any, v));
+        for (const v of variants) variantDocs.set(v.suffix, buildVariantDoc(exportDoc as any, v));
       }
 
       // 每次导出生成唯一身份：新描述符 UUID + 1000–9999 随机四位数编号（排除 7400）。
@@ -334,7 +298,10 @@ export function ExportDialog() {
       while (exportNumber === 7400) {
         exportNumber = 1000 + Math.floor(Math.random() * 9000);
       }
-      const exportFamily = nameSafe.replace(/[^a-z0-9]/gi, "") || "Custom";
+      const rawFamily = nameSafe.replace(/[^a-z0-9]/gi, "");
+      // 家族名带 WWDC 痕迹会让壁纸匣把单文件包判旧格式弹转换（转换丢视差），
+      // 随机编号（≠7400）+ 非 WWDC 家族名 + 随机描述符 UUID 三样齐才不弹。
+      const exportFamily = !rawFamily || /^(wwdc_?2022|wwdc22)$/i.test(rawFamily) ? "Custom" : rawFamily;
 
       const templateEndpoint = isGyro
         ? "/templates/gyro-tendies.zip"
@@ -376,8 +343,8 @@ export function ExportDialog() {
 
       if (isGyro) {
         const caFolderPath =
-          `descriptors/${exportUuid}/versions/0/contents/${exportNumber}.WWDC_2022-${sizeSuffix}.wallpaper/wallpaper.ca`;
-        const built = await buildExportCa("wallpaper");
+          `descriptors/${exportUuid}/versions/0/contents/${exportWallpaperFolderName(exportNumber, exportFamily, sizeSuffix)}/wallpaper.ca`;
+        const built = await buildExportCa("wallpaper", exportDoc);
         outputZip.file(`${caFolderPath}/main.caml`, built.mainCaml);
         outputZip.file(`${caFolderPath}/index.xml`, built.indexXml);
         outputZip.file(`${caFolderPath}/assetManifest.caml`, built.assetManifest);
@@ -386,11 +353,11 @@ export function ExportDialog() {
         const caKeys = ["background", "floating"] as const;
         for (const key of caKeys) {
           for (const variant of variants) {
-            const variantDoc = variantDocs.get(variant.suffix) ?? doc;
+            const variantDoc = variantDocs.get(variant.suffix) ?? exportDoc;
             const caFolderPath =
               key === "floating"
-                ? `descriptors/${exportUuid}/versions/1/contents/${exportNumber}.WWDC_2022-${variant.suffix}.wallpaper/7400.WWDC_2022_Floating-${variant.suffix}.ca`
-                : `descriptors/${exportUuid}/versions/1/contents/${exportNumber}.WWDC_2022-${variant.suffix}.wallpaper/7400.WWDC_2022_Background-${variant.suffix}.ca`;
+                ? `descriptors/${exportUuid}/versions/1/contents/${exportWallpaperFolderName(exportNumber, exportFamily, variant.suffix)}/${exportCaFolderName(exportNumber, exportFamily, "Floating", variant.suffix)}`
+                : `descriptors/${exportUuid}/versions/1/contents/${exportWallpaperFolderName(exportNumber, exportFamily, variant.suffix)}/${exportCaFolderName(exportNumber, exportFamily, "Background", variant.suffix)}`;
             const built = await buildExportCa(key, variantDoc);
             outputZip.file(`${caFolderPath}/main.caml`, built.mainCaml);
             outputZip.file(`${caFolderPath}/index.xml`, built.indexXml);
@@ -405,11 +372,14 @@ export function ExportDialog() {
         outputZip.file("descriptors/LICENSE.txt", licenseText);
       }
 
+      // 深景 PNG 先压（清全透明处的颜色），再打发行标记，标记不会被压掉。
+      const { buildDepthTendiesBlob, compressDepthPngs } = await import("@/lib/depth-engine/depth-export");
+      await compressDepthPngs(outputZip);
+
       // 原创发行标记：编辑器导出的都算原创，PNG 写文字块 + 包内登记编号（投稿不走这里）。
       await applyIssuanceMark(outputZip, baseName);
 
       // 深景导出：标准 .tendies 建好后直接加深景两件套（渲染配置 + Clownfish 前缀），不加密，界面不动。
-      const { buildDepthTendiesBlob } = await import("@/lib/depth-engine/depth-export");
       const finalZipBlob = await buildDepthTendiesBlob(outputZip, sizeSuffix, {
         identifier: exportNumber,
         name: nameSafe,
@@ -434,7 +404,7 @@ export function ExportDialog() {
       console.error("Tendies export failed", e);
       toast({
         title: "导出失败",
-        description: "Tendies 文件导出失败，请再试一次。",
+        description: e instanceof Error ? e.message : "Tendies 文件导出失败，请再试一次。",
         variant: "destructive",
       });
       return false;
@@ -453,14 +423,9 @@ export function ExportDialog() {
 
   const requestTendiesExport = async (base: string, plaintext: boolean) => {
     if (!doc) return;
-    // 原样直通不动图层，Duo 露黑边检查不适用，直接导。
-    if (exportMode === "passthrough" && hasOriginal) {
-      await runTendiesExport(base, plaintext);
-      return;
-    }
     const canvasW = (doc as any).meta?.width || 390;
     const canvasH = (doc as any).meta?.height || 844;
-    const isGyro = (doc as any).meta?.gyroEnabled ?? false;
+    const isGyro = ((doc as any).meta?.gyroEnabled ?? false) || !!(doc as any).docs?.wallpaper?.wallpaperParallaxGroups?.length;
     if (isDuoCanvas(canvasW, canvasH) && !isGyro) {
       const yUp = ((doc as any).meta?.geometryFlipped ?? 0) === 0;
       const layers = [
@@ -554,32 +519,6 @@ export function ExportDialog() {
                       导出包带原创发行标记和版权声明。
                     </p>
                   </div>
-                  {/* 导出模式：导入时存了原包的项目才出现。默认原样直通，
-                    场景数据一字不动；明确选编辑导出才走重建链路。 */}
-                  {hasOriginal && (
-                    <div className="space-y-1">
-                      <Label htmlFor="export-mode">导出模式</Label>
-                      <Select
-                        value={exportMode}
-                        onValueChange={(value) =>
-                          setExportMode(value as "passthrough" | "edit")
-                        }
-                      >
-                        <SelectTrigger className="w-full" id="export-mode">
-                          <SelectValue placeholder="选择导出模式" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="passthrough">原样直通（推荐）</SelectItem>
-                          <SelectItem value="edit">编辑导出</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {exportMode === "passthrough"
-                          ? "直接用导入时的原始包打标导出，场景数据一字不动，编辑器没还原的层也在。"
-                          : "按当前编辑器里的图层重建导出；原包里有而编辑器没还原的部分会丢。"}
-                      </p>
-                    </div>
-                  )}
                   <div className="space-y-1">
                     <Label htmlFor="export-license">许可</Label>
                     <Select
@@ -600,9 +539,9 @@ export function ExportDialog() {
                       本壁纸为原创作品，带发行标记。未经授权，请勿破解、AI 解密或提取、二次修改、传播或转售。
                     </p>
                   </div>
-                  {/* 导出尺寸手动勾选：只在编辑导出且不止一套时出现（原样直通不动图层，没有尺寸可挑）；
-                    只列会打的套，没填图的空套不列。默认全勾上（跟以前全打一样），不勾的不打进包。 */}
-                  {exportMode === "edit" && allVariants.length > 1 && (
+                  {/* 导出尺寸手动勾选：只在 Tendies 且不止一套时出现；只列会打的套，
+                    没填图的空套不列。默认全勾上（跟以前全打一样），不勾的不打进包。 */}
+                  {allVariants.length > 1 && (
                     <div className="space-y-1">
                       <Label>导出尺寸</Label>
                       <div className="space-y-2 rounded-md border px-3 py-2">

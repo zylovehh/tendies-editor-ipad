@@ -3,6 +3,7 @@
 // 分享壁纸仍发 preview.mp4（最新录的那份），删掉它对应的录制时自动换成次新的一份，
 // 没有剩余录制就删掉 preview.mp4，免得分享发已删文件。
 import { nsSave, nsList, nsDelete, nsLoadBytesIfExists, nsLoadTextIfExists } from "@/lib/native-storage";
+import { isNativeLocalAvailable, nativeLocalList } from "@/lib/local-storage-bridge";
 
 export type ViewerVideo = {
   path: string; // 项目内相对路径，如 recordings/20261215-091730.mp4 或 preview.mp4
@@ -51,8 +52,10 @@ async function saveIndex(projectId: string, index: VideoIndex): Promise<void> {
 export async function addRecording(projectId: string, blob: Blob): Promise<string> {
   const now = new Date();
   const path = `recordings/${stampName(now)}.mp4`;
-  await nsSave(projectId, path, blob);
-  await nsSave(projectId, "preview.mp4", blob);
+  // 大视频不做整文件读回校验：原生桥写盘成功才回 true，读回整份 mp4 又慢又容易超时，
+  // 一旦超时抛错，文件其实已写好、索引却没写上，视频列表里就找不到这份录制。
+  await nsSave(projectId, path, blob, { verify: false });
+  await nsSave(projectId, "preview.mp4", blob, { verify: false });
   const index = await loadIndex(projectId);
   index.items = index.items.filter((i) => i.path !== path);
   index.items.push({ path, createdAt: now.getTime(), size: blob.size });
@@ -65,10 +68,14 @@ export async function addRecording(projectId: string, blob: Blob): Promise<strin
 // 文件没了的条目去掉；索引里没有的 recordings/*.mp4 补上；
 // 一份录制都没有但有老 preview.mp4 时，把它作为一条列出来。
 export async function listVideos(projectId: string): Promise<ViewerVideo[]> {
-  const [index, files] = await Promise.all([
+  // 列文件两条路都走并合并：桥接 list 是项目列表一直在用的已验证通道，
+  // fetch 的 storage/list 单独失败时不能把已录视频藏起来（此前只走 fetch，失败就空列表）。
+  const [index, bridgeFiles, fetchFiles] = await Promise.all([
     loadIndex(projectId),
+    isNativeLocalAvailable() ? nativeLocalList(projectId).catch(() => [] as string[]) : Promise.resolve([] as string[]),
     nsList(projectId).catch(() => [] as string[]),
   ]);
+  const files = Array.from(new Set([...bridgeFiles, ...fetchFiles]));
   const fileSet = new Set(files);
   const byPath = new Map<string, ViewerVideo>();
   for (const item of index.items) {
@@ -84,6 +91,15 @@ export async function listVideos(projectId: string): Promise<ViewerVideo[]> {
   const videos = Array.from(byPath.values()).sort((a, b) => b.createdAt - a.createdAt);
   if (videos.length === 0 && fileSet.has("preview.mp4")) {
     videos.push({ path: "preview.mp4", createdAt: 0, size: 0, legacy: true });
+  }
+  // 两条列目录通道都失败时，直接探一次 preview.mp4 在不在，别把已录的藏成空列表。
+  if (videos.length === 0 && files.length === 0) {
+    try {
+      const bytes = await nsLoadBytesIfExists(projectId, "preview.mp4");
+      if (bytes && bytes.byteLength > 0) {
+        videos.push({ path: "preview.mp4", createdAt: 0, size: bytes.byteLength, legacy: true });
+      }
+    } catch { /* 探不到就维持空列表 */ }
   }
   // 大小未知的读一次字节数补上（条数少，不费事）。
   for (const v of videos) {

@@ -214,14 +214,14 @@ enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return "V" + v
         }
-        return "V1.1.7"
+        return "V1.1.8"
     }
     /// build 号同样读 Info.plist（CFBundleVersion），版本牌带上它，
     /// 同版本号重编的包也能一眼分清装的是哪一编。
     static var localBuild: String {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
     }
-    static let localNumber = 1.130
+    static let localNumber = 1.131
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!

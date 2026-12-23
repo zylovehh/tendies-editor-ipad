@@ -12,6 +12,8 @@ export type StorageProject = {
   width: number;
   height: number;
   gyroEnabled?: boolean;
+  // 导入时原包大小（字节），老项目没有这个字段，显示时有才显示。
+  sizeBytes?: number;
 };
 
 export type StorageFileRecord = {

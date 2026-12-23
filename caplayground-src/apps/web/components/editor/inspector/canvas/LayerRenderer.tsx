@@ -18,6 +18,7 @@ import useLayerAnimations from '@/hooks/use-layer-animations';
 import { useWaapiAnimations } from '@/hooks/use-waapi-animations';
 import { useTimelineControls } from '@/context/TimelineContext';
 import LiquidGlassRenderer from './LiquidGlassRenderer';
+import { isIdleWrapper } from '@/lib/idle';
 
 interface LayerRendererProps {
   layer: AnyLayer;
@@ -94,7 +95,11 @@ function LayerRendererInner({
   });
   // 这层自己有 timeOffset（秒）就按它定格子树动画的时间点，
   // 没有就继承祖先传下来的；都没有就走时间轴（老行为）。
-  const ownShiftMs = layer.timeOffset !== undefined ? layer.timeOffset * 1000 : timeShiftMs;
+  // speed=0（静止浮动在这个状态关了）定格在动画起点：浮动正弦起点
+  // 正好在正中，关掉就停在摆好的位置，不偏在一边。
+  const ownShiftMs = layer.timeOffset !== undefined
+    ? layer.timeOffset * 1000
+    : (layer as any).speed === 0 ? 0 : timeShiftMs;
   // 能走 WAAPI 的动画交给显卡播（不经过 React 重渲染）；转不了的走老路
   const elRef = useRef<HTMLDivElement | null>(null);
   useWaapiAnimations(elRef, layer, useYUp, delayMs, ownShiftMs);
@@ -196,7 +201,10 @@ function LayerRendererInner({
     display: (layer.visible === false || hiddenLayerIds.has(layer.id)) ? "none" : undefined,
     opacity: typeof opacity === 'number' ? Math.max(0, Math.min(1, opacity)) : undefined,
     cursor: "move",
-    pointerEvents: disableHitTesting ? 'none' : undefined,
+    // 静止浮动外壳铺满父层，不拦截点击：不然画布上点哪都选中外壳，
+    // 拖动/缩放把几何写进外壳，装机和人物叠着算两次（2026-12-23
+    // 巨人包实证）。里面的人物层照常可点（子层 auto 盖过父层 none）。
+    pointerEvents: disableHitTesting || isIdleWrapper(layer) ? 'none' : 'auto',
     ...borderStyle,
     ...(typeof layer.cornerRadius === 'number' ? { borderRadius: layer.cornerRadius } : {}),
     overflow: layer.masksToBounds ? 'hidden' : 'visible',

@@ -24,7 +24,9 @@ export const MORPH_TIMELINE_ID = "morphTimeline";
 // 静止浮动外壳（不上滑时上下/左右循环动）：主流程生成变形时按选项包在时间轴外层。
 export const MORPH_IDLE_ROOT_ID = "morphIdleRoot";
 export const MORPH_FLOATING_IDS = [MORPH_TIMELINE_ID, MORPH_IDLE_ROOT_ID];
-export const MORPH_STATE_TARGET_IDS = [MORPH_TIMELINE_ID];
+// 浮动外壳的 speed 覆盖也算变形这套的：重做变形时一起清，不留指向
+// 已删外壳的旧覆盖。
+export const MORPH_STATE_TARGET_IDS = [MORPH_TIMELINE_ID, MORPH_IDLE_ROOT_ID];
 
 // 按方案 id 生成变形：找不到方案就报错，主流程弹 toast。
 export async function buildMorphPlanFor(effectId: string, input: MorphInput): Promise<{ plan: MorphPlan; schemeId: string; label: string }> {

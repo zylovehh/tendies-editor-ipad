@@ -18,23 +18,54 @@ export const applyOverrides = (
   //（放大只设锁屏时，预览桌面正常、真机人物消失就是这么来的）。
   const have = new Set(list.map((o) => `${o.targetId}|${o.keyPath}`));
   const filled = [...list];
-  for (const [st, ovs] of Object.entries(overrides)) {
+  // 补值来源顺序固定 Locked 先、Sleep 次、Unlock 最后，和导出属性组/
+  // 过渡的补值口径一致（lib/ca/state-value）：不固定时谁先被编辑、
+  // 对象里谁排前面谁填，预览和装机又会对不上。
+  const sourceRank = (st: string) => {
+    const base = String(st).replace(/\s(Light|Dark)$/, '');
+    const baseRank = base === 'Locked' ? 0 : base === 'Sleep' ? 1 : base === 'Unlock' ? 2 : 3;
+    const variantRank = /\sLight$/.test(st) ? 1 : /\sDark$/.test(st) ? 2 : 0;
+    return baseRank * 10 + variantRank;
+  };
+  const sources = Object.entries(overrides).sort((a, b) => sourceRank(a[0]) - sourceRank(b[0]));
+  for (const [st, ovs] of sources) {
     if (st === state) continue;
     // 解锁态的值不往锁屏/休眠填：只在解锁设了石洞放大+透明时，
     // 填过去所有状态一个样，点状态图不动、上滑没穿过过程。
     // 缺的态用图层基础值（不填就是基础值）。锁屏设的值照旧沿用到解锁。
-    if (/^Unlock/.test(st)) continue;
+    // 例外：speed 只往同基础态的 Light/Dark 变体填（Unlock -> Unlock Light），
+    // 不跨态，下面逐条判。
+    const unlockCrossState = /^Unlock/.test(st) &&
+      String(st).replace(/\s(Light|Dark)$/, '') !== String(state).replace(/\s(Light|Dark)$/, '');
+    if (unlockCrossState) continue;
     for (const o of ovs || []) {
+      if (/^Unlock/.test(st) && o.keyPath !== 'speed') continue;
       const k = `${o.targetId}|${o.keyPath}`;
       if (have.has(k)) continue;
-      if (o.keyPath === 'speed' || o.keyPath === 'timeOffset') continue;
+      if (o.keyPath === 'timeOffset') continue;
+      // speed（浮动开关）只从同基础态的变体填：Unlock Light 缺 speed 时
+      // 认 Unlock 写的，不能拿 Locked 的 1 填过去把桌面浮动又打开。
+      if (o.keyPath === 'speed' &&
+        String(st).replace(/\s(Light|Dark)$/, '') !== String(state).replace(/\s(Light|Dark)$/, '')) continue;
       if (o.value == null) continue;
       have.add(k);
       filled.push(o);
     }
   }
   list = filled;
+  // 静止浮动外壳只认 speed 开关，和导出剥外壳非 speed 覆盖对齐：
+  // 外壳上的 position/scale 覆盖装机时会和人物自己的叠着缩两次，
+  // 预览若照单全收又会跟修好的导出对不上（2026-12-23 巨人包实证）。
+  const idleWrapperIds = new Set<string>();
+  const collectIdleWrappers = (ls: any[]) => {
+    for (const l of ls || []) {
+      if (l?.idleRootFor || l?.id === 'morphIdleRoot' || String(l?.id || '').startsWith('idleRoot-')) idleWrapperIds.add(l.id);
+      if (l?.children?.length) collectIdleWrappers(l.children);
+    }
+  };
+  collectIdleWrappers(rootCopy as any[]);
   for (const o of list) {
+    if (idleWrapperIds.has(o.targetId) && o.keyPath !== 'speed' && o.keyPath !== 'zPosition') continue;
     const target = findById(rootCopy, o.targetId?.trim()) || findById(rootCopy, o.targetId);
     if (!target) continue;
     const kp = (o.keyPath || '').toLowerCase();
@@ -60,6 +91,10 @@ export const applyOverrides = (
       target.rotationX = v;
     } else if (kp === 'transform.rotation.y' && typeof v === 'number') {
       target.rotationY = v;
+    } else if (kp === 'speed' && typeof v === 'number') {
+      // 静止浮动锁屏/桌面开关就是外壳 speed 覆盖：预览也要认，
+      // 不然关了桌面浮动，预览里还飘、跟真机对不上。
+      (target as any).speed = v;
     } else if (kp === 'opacity' && typeof v === 'number') {
       target.opacity = v;
     } else if (kp === 'cornerradius' && typeof v === 'number') {

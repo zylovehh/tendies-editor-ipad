@@ -121,7 +121,7 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
       if (get('bounds.size.height') != null) base[stateName + '_height'] = Number(get('bounds.size.height'));
       if (get('opacity') != null) base[stateName + '_opacity'] = Number(get('opacity'));
     }
-    // 动画元素可能是 <animation> 也可能是 <p>（Wallive 用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
+    // 动画元素可能是 <animation> 也可能是 <p>（旧格式用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
     for (const anims of xmlChildrenByLocalName(layer, 'animations')) {
       for (const animation of anims.children) {
         const kp = animation.getAttribute && animation.getAttribute('keyPath');
@@ -136,7 +136,7 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
   return layers;
 }
 
-// 读 Wallpaper.plist 认角色：Wallive 格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
+// 读 Wallpaper.plist 认角色：旧格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
 // 只能看 Wallpaper.plist 里 backgroundAnimationFileName / floatingAnimationFileNameKey /
 // foregroundAnimationFileName 三个值。XML plist 直接正则取，读不到就返回 null 走兜底。
 async function readWallpaperRoles(zip, wallpaperDir) {
@@ -168,7 +168,7 @@ async function importPosterKitTendies(file) {
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new Error('文件头不是 ZIP/PosterKit 格式（缺少 PK 标记）');
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   const names = Object.keys(zip.files).filter(n => !zip.files[n].dir);
-  // Wallive 格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
+  // 旧格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
   const camlByDir = new Map();
   for (const n of names) {
     const m = n.match(/^(.*\.ca)\/(main|scene)\.caml$/i);
@@ -209,7 +209,7 @@ async function importPosterKitTendies(file) {
       if (!path || used.has(path)) continue;
       await loadGroup(path, def.key);
     }
-    // 剩下的按 Wallpaper.plist 认角色（Wallive 格式：s2/s3/s4 这种名字，名字里看不出角色）。
+    // 剩下的按 Wallpaper.plist 认角色（旧格式：s2/s3/s4 这种名字，名字里看不出角色）。
     const rest = paths.filter(p => !used.has(p));
     if (rest.length) {
       const widx = rest[0].indexOf('.wallpaper/');
@@ -880,7 +880,7 @@ async function exportTendies(){
       const a=document.createElement('a'); a.href=URL.createObjectURL(out); a.download=name+'.tendies'; a.click();
     }
     setTimeout(()=>URL.revokeObjectURL(a.href),5000);
-    msg.textContent='已导出 '+name+'.tendies（'+($('gyro').checked?'视差模式':'分层模式')+'），请传到 iPhone 用 Pocket Poster / Nugget 导入，真机上验证三态和动画。';
+    msg.textContent='已导出 '+name+'.tendies（'+($('gyro').checked?'视差模式':'分层模式')+'），请传到 iPhone 用 壁纸匣等安装工具 导入，真机上验证三态和动画。';
   }catch(err){ $('msg').textContent='导出失败：'+(err&&err.message?err.message:err)+'。请刷新后重试。'; }
 }
 $('exportBtn').addEventListener('click', exportTendies);
@@ -1018,7 +1018,7 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
       if (get('bounds.size.height') != null) base[stateName + '_height'] = Number(get('bounds.size.height'));
       if (get('opacity') != null) base[stateName + '_opacity'] = Number(get('opacity'));
     }
-    // 动画元素可能是 <animation> 也可能是 <p>（Wallive 用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
+    // 动画元素可能是 <animation> 也可能是 <p>（旧格式用 <p>），都认：只要在 <animations> 里、有 keyPath 就算。
     for (const anims of xmlChildrenByLocalName(layer, 'animations')) {
       for (const animation of anims.children) {
         const kp = animation.getAttribute && animation.getAttribute('keyPath');
@@ -1033,7 +1033,7 @@ function parseCAMLDocument(xmlText, groupName, caDir) {
   return layers;
 }
 
-// 读 Wallpaper.plist 认角色：Wallive 格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
+// 读 Wallpaper.plist 认角色：旧格式的 .ca 文件夹叫 s2/s3/s4，名字里看不出是背景还是浮层，
 // 只能看 Wallpaper.plist 里 backgroundAnimationFileName / floatingAnimationFileNameKey /
 // foregroundAnimationFileName 三个值。XML plist 直接正则取，读不到就返回 null 走兜底。
 async function readWallpaperRoles(zip, wallpaperDir) {
@@ -1065,7 +1065,7 @@ async function importPosterKitTendies(file) {
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new Error('文件头不是 ZIP/PosterKit 格式（缺少 PK 标记）');
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   const names = Object.keys(zip.files).filter(n => !zip.files[n].dir);
-  // Wallive 格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
+  // 旧格式用 scene.caml，不用 main.caml；两种都认，同一 .ca 目录下优先 main.caml。
   const camlByDir = new Map();
   for (const n of names) {
     const m = n.match(/^(.*\.ca)\/(main|scene)\.caml$/i);
@@ -1106,7 +1106,7 @@ async function importPosterKitTendies(file) {
       if (!path || used.has(path)) continue;
       await loadGroup(path, def.key);
     }
-    // 剩下的按 Wallpaper.plist 认角色（Wallive 格式：s2/s3/s4 这种名字，名字里看不出角色）。
+    // 剩下的按 Wallpaper.plist 认角色（旧格式：s2/s3/s4 这种名字，名字里看不出角色）。
     const rest = paths.filter(p => !used.has(p));
     if (rest.length) {
       const widx = rest[0].indexOf('.wallpaper/');

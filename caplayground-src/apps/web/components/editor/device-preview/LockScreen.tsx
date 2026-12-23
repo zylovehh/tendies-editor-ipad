@@ -1,5 +1,4 @@
 import { useLocalStorage } from "@/hooks/use-local-storage";
-import { Camera, Flashlight } from "lucide-react";
 import React from "react";
 import { createPortal } from "react-dom";
 import { glassTextGradient, glassHighlightGradient, glassBottomGradient, rgbaOf, clockStyleById, clockDateString } from "@/lib/clock-glass";
@@ -23,15 +22,17 @@ interface LockScreenProps {
    * 要把框顶对齐回来，不然横屏下时钟全在框外。非 portal 的时钟在框坐标系里，不用补。
    */
   frameYOffset?: number;
-  /** 深景强制开（查看器只看模式）：人物浮动层压在时钟前面，不看本地开关存的值。 */
-  forceDepth?: boolean;
+  /** 深景开/关（上层开关的当前值）：开人物浮动层压时钟，关时钟在最上。
+      不传就读本地存的开关值。 */
+  depthEffect?: boolean;
 }
 
 const getTime = () => {
   const now = new Date();
   const hours = now.getHours();
   const minutes = now.getMinutes().toString().padStart(2, '0');
-  const displayHours = hours;
+  // 小时补零照真机：凌晨 1 点显示 01，不显示 1。
+  const displayHours = hours.toString().padStart(2, '0');
   return { now, hours, minutes, displayHours };
 }
 
@@ -45,7 +46,7 @@ export default function IOSLockScreen({
   showButtons = true,
   uiScale,
   frameYOffset = 0,
-  forceDepth = false,
+  depthEffect,
 }: LockScreenProps) {
   const s = uiScale ?? 1;
   // px：把写死的尺寸按缩放比换算（保留一位小数）。
@@ -56,46 +57,66 @@ export default function IOSLockScreen({
       className={`absolute rounded-[48px] inset-0 flex flex-col justify-between text-white pointer-events-none ${isDragging ? '' : 'transition-transform duration-150 ease-out'
         }`}
       style={{
-        background: isDragging ? 'linear-gradient(to top, #fafafa4f 0%, transparent 10%)' : '',
         transform: `translateY(${homeBarTranslateY}px)`,
       }}
     >
       <TopBar showTopBar={showTopBar} showCarrier uiScale={s} />
 
-      <LockScreenClock homeBarTranslateY={homeBarTranslateY} uiScale={s} frameYOffset={frameYOffset} forceDepth={forceDepth} />
+      <LockScreenClock homeBarTranslateY={homeBarTranslateY} uiScale={s} frameYOffset={frameYOffset} depthEffect={depthEffect} />
 
+      {/* 手电筒/相机圆钮照真机量测（440×956 换算到 390 画布）：
+          直径 58pt→51.4，圆心距边 83pt→73.6、距底 106pt→93.7，
+          所以左右垫 48、底垫 68。底色很透（白约一成）+ 细高光边，
+          图标是实心大图（手电细长、相机宽），不是细线小图。 */}
       <div
         data-lock-buttons
         className="flex justify-between items-end pointer-events-auto transition-opacity duration-800 ease-out"
-        style={{ opacity: showButtons ? 1 : 0, paddingLeft: px(48), paddingRight: px(48), paddingBottom: px(32) }}
+        style={{ opacity: showButtons ? 1 : 0, paddingLeft: px(48), paddingRight: px(48), paddingBottom: px(68) }}
       >
         <button
           data-lock-flashlight
-          className="rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform"
-          style={{ width: px(56), height: px(56) }}
+          aria-label="手电筒"
+          className="rounded-full backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform"
+          style={{
+            width: px(51.4), height: px(51.4),
+            background: "rgba(255,255,255,0.10)",
+            boxShadow: "inset 0 0 0 0.5px rgba(255,255,255,0.35), inset 0 1px 1px rgba(255,255,255,0.45)",
+          }}
         >
-          <Flashlight size={px(24)} />
+          <svg width={px(13)} height={px(40)} viewBox="0 0 13 40" fill="white" aria-hidden>
+            <path d="M1.5 0h10l-1.6 7.5H3.1L1.5 0Z" />
+            <rect x="3.4" y="8.6" width="6.2" height="29" rx="3.1" />
+          </svg>
         </button>
 
         <button
           data-lock-camera
-          className="rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform"
-          style={{ width: px(56), height: px(56) }}
+          aria-label="相机"
+          className="rounded-full backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform"
+          style={{
+            width: px(51.4), height: px(51.4),
+            background: "rgba(255,255,255,0.10)",
+            boxShadow: "inset 0 0 0 0.5px rgba(255,255,255,0.35), inset 0 1px 1px rgba(255,255,255,0.45)",
+          }}
         >
-          <Camera size={px(24)} />
+          <svg width={px(37)} height={px(30)} viewBox="0 0 37 30" fill="white" aria-hidden>
+            <path d="M12.5 3.2 15 0h7l2.5 3.2H32a5 5 0 0 1 5 5v16.6a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V8.2a5 5 0 0 1 5-5h7.5Z" />
+            <circle cx="18.5" cy="16.5" r="6.4" fill="rgba(20,24,32,0.55)" />
+            <circle cx="18.5" cy="16.5" r="3.4" fill="white" opacity="0.85" />
+          </svg>
         </button>
       </div>
 
       {showBottomBar &&
         <div className="absolute w-full bottom-0 left-0 flex flex-col items-center pointer-events-auto cursor-grab active:cursor-grabbing select-none touch-none"
-          style={{ padding: px(20), gap: px(8) }}
+          style={{ paddingTop: px(20), paddingBottom: px(24), paddingLeft: px(20), paddingRight: px(20), gap: px(8) }}
           onMouseDown={onHomeBarMouseDown}
           onTouchStart={onHomeBarTouchStart}
         >
           <div
             data-lock-homebar
-            className="rounded-full bg-white/75"
-            style={{ width: px(120), height: px(6) }}
+            className="rounded-full bg-white"
+            style={{ width: px(139), height: px(4.4) }}
           />
         </div>}
     </div>
@@ -157,6 +178,7 @@ function GlassText({
   dataAttr,
   fontFamily,
   solid = false,
+  compact = false,
 }: {
   text: string;
   fontSize: number;
@@ -168,6 +190,8 @@ function GlassText({
   fontFamily?: string;
   /** 实线模式：纯色字不带玻璃渐变（照系统玻璃/实线切换） */
   solid?: boolean;
+  /** 日期那种小字：描边和磨砂都收弱，小字描边太强会糊成一团 */
+  compact?: boolean;
 }) {
   const base: React.CSSProperties = {
     fontSize,
@@ -199,7 +223,22 @@ function GlassText({
       >
         {text}
       </span>
-      {/* 玻璃字身：低不透明银白渐变裁字，透出壁纸（太实就是纯白字） */}
+      {/* 磨砂折射层：同字形放大一点点 + 模糊的银白，垫在字身下，
+          模拟玻璃把身后壁纸糊开透进来的光，没有这层字身是平的 */}
+      <span
+        aria-hidden
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          ...base,
+          color: `rgba(255,255,255,${compact ? 0.1 : 0.16})`,
+          transform: "scale(1.015)",
+          transformOrigin: "center",
+          filter: `blur(${Math.max(2, fontSize * (compact ? 0.06 : 0.045))}px)`,
+        }}
+      >
+        {text}
+      </span>
+      {/* 玻璃字身：实心磨砂银白渐变裁字，壁纸透进来被糊住 */}
       <span
         className="relative"
         style={{
@@ -216,7 +255,8 @@ function GlassText({
       >
         {text}
       </span>
-      {/* 边缘高光描边：玻璃轮廓那圈亮边，系统玻璃字最认这一圈 */}
+      {/* 边缘高光描边：玻璃轮廓那圈细亮边。只勾边不抢戏——太粗太亮
+          就成空心描边字，系统液态玻璃的边是细的、亮度跟着字身走 */}
       <span
         aria-hidden
         className="absolute inset-0 pointer-events-none"
@@ -224,7 +264,7 @@ function GlassText({
           ...base,
           color: "transparent",
           WebkitTextFillColor: "transparent",
-          WebkitTextStroke: `${Math.max(1, fontSize * 0.013)}px rgba(255,255,255,0.92)`,
+          WebkitTextStroke: `${Math.max(0.75, fontSize * 0.009)}px rgba(255,255,255,${compact ? 0.35 : 0.5})`,
         }}
       >
         {text}
@@ -265,22 +305,23 @@ function GlassText({
   );
 }
 
-export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, forceDepth = false }: { homeBarTranslateY: number; uiScale?: number; frameYOffset?: number; forceDepth?: boolean }) => {
+export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, depthEffect }: { homeBarTranslateY: number; uiScale?: number; frameYOffset?: number; depthEffect?: boolean }) => {
   const { minutes, displayHours, now } = getTime();
   const [storedDepth] = useLocalStorage<boolean>("caplay_preview_clock_depth", true);
-  const clockDepthEffect = forceDepth || storedDepth;
+  // 上层传了就听上层的（关就是关）；没传才读本地开关。以前用或逻辑，关不掉。
+  const clockDepthEffect = depthEffect ?? storedDepth;
   // 查看器里可调的时钟：只调上下位置（px），存在本地，下次打开还记得。
   // 大小（放大）已去掉，时钟永远是正常大小。
   const [clockYOffset] = useLocalStorage<number>("caplay_viewer_clock_y", 0);
   // 时钟自定义（和手机锁屏一样）：颜色、粗细（形状）、透明度、拉长拉短。
   const [clockColor] = useLocalStorage<string>("caplay_viewer_clock_color", "#ffffff");
-  const [clockWeight] = useLocalStorage<number>("caplay_viewer_clock_weight", 700);
+  const [clockWeight] = useLocalStorage<number>("caplay_viewer_clock_weight", 600);
   const [clockOpacity] = useLocalStorage<number>("caplay_viewer_clock_opacity", 1);
   // 拉长拉短：只拉竖向，位置不动（从顶部往下伸，原位置不变）。
   const [clockStretch, setClockStretch] = useLocalStorage<number>("caplay_viewer_clock_stretch", 1);
-  const [clockStyleId] = useLocalStorage<string>("caplay_viewer_clock_style", "rounded");
+  const [clockStyleId] = useLocalStorage<string>("caplay_viewer_clock_style", "default");
   const [clockMode] = useLocalStorage<string>("caplay_viewer_clock_mode", "glass");
-  const clockFont = clockStyleById(clockStyleId || "rounded").fontFamily;
+  const clockFont = clockStyleById(clockStyleId || "default").fontFamily;
   // 调时钟面板开着时时钟底部出拖拽把手（照系统：拖把手上下拉只变高矮、宽不变、顶部不动）。
   const [panelOpen, setPanelOpen] = React.useState(false);
   React.useEffect(() => {
@@ -322,7 +363,9 @@ export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, 
         if (dy < 8 && dx < 8) window.dispatchEvent(new CustomEvent("caplay-open-clock-panel"));
       }}
       style={{
-        marginTop: px(56),
+        // 位置照真机：日期字顶距屏顶 68pt（画布 60），顶栏占 35，
+        // 日期行高留白约 4，所以上边距 21。以前 56 整体偏低 35pt。
+        marginTop: px(21),
         // 用户自己调的上下位置（px）也按比缩，竖屏≈1 不变、横屏相对位置不变；
         // 拖动偏移 homeBarTranslateY 是框内实时距离，不缩。
         // 拉长只作用在时钟数字上（下面单独 scaleY），日期固定不动，照系统。
@@ -336,18 +379,19 @@ export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, 
         text={clockDateString(now)}
         fontSize={px(17)}
         lineHeight={`${px(24)}px`}
-        fontWeight={500}
+        fontWeight={600}
         color={clockColor || "#ffffff"}
         letterSpacing="0.02em"
         fontFamily={clockFont}
-        solid={clockMode === "solid"}
+        solid
+        compact
       />
       {/* 时钟数字：字号照系统占满屏宽，拉长只竖向拉字形、宽不变、顶不动。
           外层高度按拉长后的实际高度占位，把手和选中框跟着走。 */}
       <div
         className="relative"
         style={{
-          height: px(112) * (clockStretch || 1),
+          height: px(93) * (clockStretch || 1),
           ...(panelOpen ? { outline: "2px solid rgba(255,255,255,0.75)", outlineOffset: px(10), borderRadius: px(18) } : {}),
         }}
       >
@@ -355,9 +399,9 @@ export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, 
           <GlassText
             dataAttr="data-lock-clock"
             text={`${displayHours}:${minutes}`}
-            fontSize={px(136)}
-            lineHeight={`${px(112)}px`}
-            fontWeight={clockWeight || 700}
+            fontSize={px(114)}
+            lineHeight={`${px(93)}px`}
+            fontWeight={clockWeight || 600}
             color={clockColor || "#ffffff"}
             letterSpacing="-0.03em"
             fontFamily={clockFont}
@@ -369,7 +413,7 @@ export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, 
         <div
           data-clock-stretch-handle
           className="pointer-events-auto touch-none cursor-ns-resize absolute flex items-center justify-center rounded-full bg-white shadow-[0_1px_8px_rgba(0,0,0,0.5)]"
-          style={{ width: px(30), height: px(30), right: px(-6), top: px(24) + px(112) * (clockStretch || 1) - px(15) }}
+          style={{ width: px(30), height: px(30), right: px(-6), top: px(24) + px(93) * (clockStretch || 1) - px(15) }}
           onPointerDown={(e) => {
             e.stopPropagation();
             (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -378,7 +422,7 @@ export const LockScreenClock = ({ homeBarTranslateY, uiScale, frameYOffset = 0, 
           onPointerMove={(e) => {
             const d = stretchDragRef.current;
             if (!d) return;
-            const next = Math.min(3.2, Math.max(0.7, d.stretch + (e.clientY - d.y) / (112 * s)));
+            const next = Math.min(3.2, Math.max(0.7, d.stretch + (e.clientY - d.y) / (93 * s)));
             setClockStretch(Math.round(next * 100) / 100);
           }}
           onPointerUp={() => { stretchDragRef.current = null; }}

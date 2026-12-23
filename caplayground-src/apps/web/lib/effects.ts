@@ -3,7 +3,7 @@
 // 第一个是雨滴 rain），注册表在 lib/effects/registry.ts 里；
 // 加新特效 = 写个方案文件挂进 schemes/index.ts，或走检查器「导入特效」入口导一个 .js，
 // 主流程、检查器、导出都不用动。
-import { getEffectScheme } from "./effects/registry";
+import { getEffectScheme, isImportedEffectScheme } from "./effects/registry";
 import { EFFECT_HELPERS } from "./effects/helpers";
 import type { EffectInput, EffectPlan } from "./effects/types";
 
@@ -14,7 +14,15 @@ export {
   registerEffectScheme,
   importEffectFile,
   restoreImportedEffects,
+  isImportedEffectScheme,
 } from "./effects/registry";
+export {
+  applyEffectProgress,
+  effectProgressDuration,
+  effectProgressOn,
+  effectOverridesFor,
+  effectProgressTransitionsFor,
+} from "./effects/progress";
 export { EFFECT_HELPERS } from "./effects/helpers";
 
 // 特效根图层 id：一律叫 fx-<特效 id>（比如雨滴是 fx-rain）；
@@ -24,12 +32,18 @@ export function effectRootId(effectId: string): string {
 }
 
 // 按特效 id 生成特效：找不到特效就报错，主流程弹 toast。
-export async function buildEffectPlanFor(effectId: string, input: EffectInput): Promise<{ plan: EffectPlan; schemeId: string; label: string }> {
+export async function buildEffectPlanFor(effectId: string, input: EffectInput): Promise<{ plan: EffectPlan; schemeId: string; label: string; progressByDefault: boolean }> {
   const scheme = getEffectScheme(effectId);
   if (!scheme) throw new Error(`特效找不到了：${effectId}`);
   const plan = await scheme.build(input, EFFECT_HELPERS);
   if (!plan || plan.rootId !== effectRootId(effectId) || !Array.isArray(plan.floatingLayers)) {
     throw new Error(`特效 ${effectId} 生成的东西不对（根图层 id 须是 ${effectRootId(effectId)}）`);
   }
-  return { plan, schemeId: scheme.id, label: scheme.label };
+  return {
+    plan,
+    schemeId: scheme.id,
+    label: scheme.label,
+    // 导入的特效默认带上滑进度，内置的默认不带；方案自己写了就听方案的。
+    progressByDefault: scheme.progressByDefault ?? isImportedEffectScheme(effectId),
+  };
 }

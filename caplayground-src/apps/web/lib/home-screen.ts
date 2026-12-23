@@ -16,12 +16,12 @@ export interface HomeIconDef {
   badge?: number;
 }
 
-/** Dock 里四个照用户桌面截图：电话（角标6）/ 浏览器 / 文件夹 / 微信（角标23）。 */
+/** Dock 里四个照用户桌面截图：电话（角标6）/ 浏览器 / 文件夹 / 微信（角标22）。 */
 export const HOME_DOCK_ICONS: HomeIconDef[] = [
   { name: "电话", glyph: "phone", from: "#5ee86a", to: "#12c93e", fg: "#ffffff", badge: 6 },
   { name: "Safari", glyph: "compass", from: "#ffffff", to: "#eef3fa", fg: "#1c7ef2" },
   { name: "文件夹", glyph: "folder", from: "rgba(58,58,64,0.72)", to: "rgba(38,38,44,0.78)", fg: "#ffffff" },
-  { name: "微信", glyph: "wechat", from: "#2ee06a", to: "#07c160", fg: "#ffffff", badge: 23 },
+  { name: "微信", glyph: "wechat", from: "#2ee06a", to: "#07c160", fg: "#ffffff", badge: 22 },
 ];
 
 /**
@@ -33,10 +33,17 @@ export function homeScreenLayout(width: number, height: number) {
   const sidePad = Math.max(16, width * 0.055);
   const cellW = (width - sidePad * 2) / cols;
   const dockIcon = Math.min(cols >= 6 ? 76 : 60, cellW * 0.74);
-  const dockPad = Math.max(10, dockIcon * 0.22);
-  const dockH = dockIcon + dockPad * 2;
-  const bottomPad = Math.max(10, height * 0.018);
-  return { cellW, dockIcon, dockPad, dockH, bottomPad };
+  // Dock 尺寸照真机量测（440×956 换算到 390 画布）：框 391×123pt
+  // →346×109，图标 68pt→60，图标圆心距 95pt→84（间隙 24），
+  // 左右内边距约 17、上下约 24.5，底边距屏底 15pt→13.3。
+  // 以图标边长为基准缩放，iPad 大图标时整套跟着放大。
+  const u = dockIcon / 60;
+  const dockPadX = 17.4 * u;
+  const dockPadY = 24.5 * u;
+  const dockGap = 24.2 * u;
+  const dockH = dockIcon + dockPadY * 2;
+  const bottomPad = Math.max(10, 13.3 * u);
+  return { cellW, dockIcon, dockPadX, dockPadY, dockGap, dockH, bottomPad };
 }
 
 export const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);

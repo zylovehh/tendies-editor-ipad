@@ -1,6 +1,6 @@
-// WALLIVE1 v1 加密包（原版 Wallive 的格式）：头 32 字节 + AES-GCM 密文。
+// WALLIVE1 v1 加密包（旧格式）：头 32 字节 + AES-GCM 密文。
 // 格式与密钥材料和 ~/workspace/wallive-re/wallive1.py 一致（1.1.3 二进制逆向结果，
-// 已验证能解真实包；也与 wallive-clone 的 Wallive1Crypto.swift 一致）。
+// 已验证能解真实包；与原生侧同名实现一致）。
 // 只用浏览器 WebCrypto（crypto.subtle 的 HKDF + AES-GCM），不用 Node 专属 crypto，
 // 保证 iPad WKWebView 里能跑。
 //

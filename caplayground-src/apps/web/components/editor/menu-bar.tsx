@@ -44,7 +44,7 @@ type MenuBarProps = {
 
 export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLeft, toggleRight, leftWidth, rightWidth, setLeftWidth, setRightWidth }: MenuBarProps) {
   const router = useRouter();
-  const { doc, undo, redo, setDoc, activeCA, setActiveCA, activeVariant, savingStatus, lastSavedAt, flushPersist, lastSaveError } = useEditor();
+  const { doc, undo, redo, setDoc, activeCA, setActiveCA, selectLayer, activeVariant, savingStatus, lastSavedAt, flushPersist, lastSaveError } = useEditor();
   const { toast } = useToast();
 
   const [renameOpen, setRenameOpen] = useState(false);
@@ -56,6 +56,23 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
   const [showManualSave, setShowManualSave] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showBackground, setShowBackground] = useLocalStorage<boolean>("caplay_preview_show_background", true);
+  // 深景/陀螺仪单文件里背景、漂浮是同一画布下的两个组，两边都能选：
+  // 点哪边就选中哪个组，后续添加/编辑落到那组。
+  const gyroGroupOf = (name: string) => doc?.docs?.wallpaper?.layers?.find((l: any) => l.name === name);
+  const gyroCanvas: 'background' | 'floating' | null = (() => {
+    if (!doc?.meta.gyroEnabled) return null;
+    const sel = doc.docs?.wallpaper?.selectedId;
+    const contains = (l: any): boolean => l.id === sel || (l.children || []).some(contains);
+    if (gyroGroupOf('BACKGROUND') && contains(gyroGroupOf('BACKGROUND'))) return 'background';
+    if (gyroGroupOf('FLOATING') && contains(gyroGroupOf('FLOATING'))) return 'floating';
+    return null;
+  })();
+  const pickGyroCanvas = (which: 'background' | 'floating') => {
+    setActiveCA('wallpaper');
+    const g = gyroGroupOf(which === 'background' ? 'BACKGROUND' : 'FLOATING');
+    if (g) selectLayer(g.id);
+  };
+
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
 
   useEffect(() => {
@@ -153,7 +170,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
       {/* 尺寸数字：顶栏正中间的空地方，切哪套显示哪套的数（手机 390×844、iPad 竖屏 820×1180、
           iPad 横屏 1180×820、Duo 外屏 466×678、Duo 内屏 964×678）；横屏竖屏都放这里。
           绝对居中、不占布局、不挡点按；底栏不再放数字，只留五个切换按钮。 */}
-      <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" data-dimension-label>
+      <div className="pointer-events-none absolute left-[55%] sm:left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" data-dimension-label>
         <span className="text-xs text-muted-foreground whitespace-nowrap">
           {variantDef(activeVariant).width}×{variantDef(activeVariant).height}
         </span>
@@ -173,7 +190,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
           <ArrowLeft className="h-5 w-5 sm:h-6 sm:w-6" />
         </button>
         {/* 项目名：点开菜单改名 / 删除；竖屏地方不够时它是唯一能缩的（截断），所以容器 min-w-0、按钮 w-full。 */}
-        <div className="border rounded-md p-0.5 min-w-0">
+        <div className="min-w-0">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="caplay-plain-btn h-8 px-1.5 sm:px-2 max-w-[72px] sm:max-w-[104px] w-full min-w-0">
@@ -191,7 +208,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
           </DropdownMenu>
         </div>
         {/* Undo/Redo controls：两个键必须并排，容器 flex + shrink-0，窄屏也不许上下叠。 */}
-        <div className="border rounded-md p-0.5 flex shrink-0">
+        <div className="flex shrink-0">
           <Button
             variant="ghost"
             size="icon"
@@ -217,7 +234,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
         <div onMouseEnter={() => setShowManualSave(true)} onMouseLeave={() => setShowManualSave(false)}>
           {showManualSave ? (
             <button
-              className="text-xs px-2 py-0.5 rounded-full border border-muted-foreground/50 text-muted-foreground cursor-pointer hover:border-muted-foreground transition-colors"
+              className="text-xs px-2 py-0.5 rounded-md border border-muted-foreground/50 text-muted-foreground cursor-pointer hover:border-muted-foreground transition-colors"
               onClick={async () => { try { await flushPersist(); setShowManualSave(false); } catch { alert(lastSaveError ? `保存失败：${lastSaveError}` : '保存失败，请检查后重试。'); } }}
               title="立即保存"
             >
@@ -262,26 +279,18 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
       <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
         {/* switch between ca files */}
         <div className="hidden md:flex flex-1 items-center justify-center">
-          <div className="border rounded-md p-0.5">
-            {doc?.meta.gyroEnabled ? (
-              <Button
-                variant="ghost"
-                className="h-8 px-2 gap-2 cursor-default"
-                disabled
-              >
-                <span className="text-sm">壁纸</span>
-              </Button>
-            ) : (
+          <div className="">
+            {false ? null : (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
                     className="h-8 px-2 gap-2"
-                    aria-label={`当前画布：${activeCA === 'floating' ? '漂浮' : '背景'}`}
+                    aria-label={`当前画布：${doc?.meta.gyroEnabled ? (gyroCanvas === 'background' ? '背景' : gyroCanvas === 'floating' ? '漂浮' : '壁纸') : activeCA === 'floating' ? '漂浮' : '背景'}`}
                     aria-expanded={false}
                     role="button"
                   >
-                    <span className="text-sm">{activeCA === 'floating' ? '漂浮' : '背景'}</span>
+                    <span className="text-sm">{doc?.meta.gyroEnabled ? (gyroCanvas === 'background' ? '背景' : gyroCanvas === 'floating' ? '漂浮' : '壁纸') : activeCA === 'floating' ? '漂浮' : '背景'}</span>
                     <ArrowUpDown className="h-4 w-4 opacity-70" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -290,7 +299,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                     <div className="text-sm font-medium">选择当前画布</div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  {activeCA === 'floating' && (
+                  {!doc?.meta.gyroEnabled && activeCA === 'floating' && (
                     <>
                       <div className="px-2 py-2">
                         <div className="flex items-center justify-between gap-3">
@@ -304,10 +313,10 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                   <div className="grid gap-2">
                     <Button
                       variant="outline"
-                      onClick={() => { setActiveCA('background'); }}
-                      className={`w-full justify-start text-left py-6 ${activeCA === 'background' ? 'border-primary/50' : ''}`}
+                      onClick={() => { doc?.meta.gyroEnabled ? pickGyroCanvas('background') : setActiveCA('background'); }}
+                      className={`w-full justify-start text-left py-6 ${(doc?.meta.gyroEnabled ? gyroCanvas === 'background' : activeCA === 'background') ? 'border-primary/50' : ''}`}
                       role="menuitemradio"
-                      aria-checked={activeCA === 'background'}
+                      aria-checked={doc?.meta.gyroEnabled ? gyroCanvas === 'background' : activeCA === 'background'}
                     >
                       <div className="flex items-center gap-3">
                         <LayersIcon className="h-4 w-4" />
@@ -315,15 +324,15 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                           <div>背景</div>
                           <div className="text-xs text-muted-foreground">显示在时钟后面。</div>
                         </div>
-                        {activeCA === 'background' && <Check className="h-4 w-4" />}
+                        {(doc?.meta.gyroEnabled ? gyroCanvas === 'background' : activeCA === 'background') && <Check className="h-4 w-4" />}
                       </div>
                     </Button>
                     <Button
                       variant="outline"
-                      onClick={() => { setActiveCA('floating'); }}
-                      className={`w-full justify-start text-left py-6 ${activeCA === 'floating' ? 'border-primary/50' : ''}`}
+                      onClick={() => { doc?.meta.gyroEnabled ? pickGyroCanvas('floating') : setActiveCA('floating'); }}
+                      className={`w-full justify-start text-left py-6 ${(doc?.meta.gyroEnabled ? gyroCanvas === 'floating' : activeCA === 'floating') ? 'border-primary/50' : ''}`}
                       role="menuitemradio"
-                      aria-checked={activeCA === 'floating'}
+                      aria-checked={doc?.meta.gyroEnabled ? gyroCanvas === 'floating' : activeCA === 'floating'}
                     >
                       <div className="flex items-center gap-3">
                         <LayersIcon className="h-4 w-4" />
@@ -331,7 +340,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                           <div>漂浮</div>
                           <div className="text-xs text-muted-foreground">显示在时钟前面。</div>
                         </div>
-                        {activeCA === 'floating' && <Check className="h-4 w-4" />}
+                        {(doc?.meta.gyroEnabled ? gyroCanvas === 'floating' : activeCA === 'floating') && <Check className="h-4 w-4" />}
                       </div>
                     </Button>
                   </div>
@@ -340,7 +349,9 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1 border rounded-md p-0.5">
+        {/* 面板开关：手机竖屏底栏已有“图层面板”、检查器在面板页签里，
+            顶栏这组会和中间尺寸数字重叠，手机上藏掉、宽屏照常。 */}
+        <div className="hidden sm:flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
@@ -363,7 +374,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
           </Button>
         </div>
 
-        <div className="border rounded-md p-0.5">
+        <div className="">
           <Button
             variant="ghost"
             size="icon"
@@ -379,7 +390,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
           </Button>
         </div>
         {/* Settings button */}
-        <div className="border rounded-md p-0.5">
+        <div className="">
           <Button
             variant="ghost"
             size="icon"
@@ -389,6 +400,20 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
             onClick={() => setSettingsOpen(true)}
           >
             <Gear className="h-4 w-4" />
+          </Button>
+        </div>
+        {/* 网页预览：进查看器的只看模式看锁屏效果，返回回到编辑页。
+            跳之前先存盘（最多等 1.5 秒，和返回键同一套），预览看到的是最新改动。 */}
+        <div className="">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="caplay-plain-btn h-8 w-8 p-0"
+            aria-label="网页预览"
+            title="网页预览"
+            onClick={async () => { try { await Promise.race([flushPersist(), new Promise((r) => setTimeout(r, 1500))]); } catch {} window.location.href = `/editor/${projectId}?view=1&from=editor`; }}
+          >
+            <Eye className="h-4 w-4" />
           </Button>
         </div>
         <ExportDialog />

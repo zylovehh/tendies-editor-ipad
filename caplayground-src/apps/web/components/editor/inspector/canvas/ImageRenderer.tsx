@@ -36,7 +36,7 @@ export default function ImageRenderer({
       decoding="async"
       loading="lazy"
       onError={() => {
-        if (!src.startsWith("cap://app/local/")) return;
+        if (!src.includes("://app/local/")) return; // 本地图地址协议跟随当前 origin（换 origin 后协议名会变），只认 //app/local/ 这段
         // 先同路径重试（写盘可能还没落盘），3 次后再换下一个本地路径
         if (retry < 3) { setTimeout(() => setRetry((r) => r + 1), 500); }
         else if (nativeAttempt < 2) { setNativeAttempt((a) => a + 1); setRetry(0); }

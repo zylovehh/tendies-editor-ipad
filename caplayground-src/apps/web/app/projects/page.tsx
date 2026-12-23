@@ -23,7 +23,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { Trash2, Edit3, Plus, Folder, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, Cloud, MoreVertical, Smartphone, Grid3x3, List } from "lucide-react";
+import { Trash2, Edit3, Plus, Folder, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, Cloud, MoreVertical, Smartphone, Grid3x3, List, Eye } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { getDevicesByCategory } from "@/lib/devices";
@@ -32,18 +32,19 @@ import { AspectRatio } from "@/components/ui/aspect-ratio";
 import type { AnyLayer, CAProject, CAAsset, ImageLayer } from "@/lib/ca/types";
 type DualCABundle = {
   project: { width: number; height: number; geometryFlipped: 0|1 };
-  floating: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
-  background: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
+  floating: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any };
+  background: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any };
 };
 type TendiesBundle = {
   project: { width: number; height: number; geometryFlipped: 0|1 };
-  floating?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
-  background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
-  wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
+  depthSignal?: boolean;
+  floating?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any };
+  background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any };
+  wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any };
 };
 import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile } from "@/lib/storage";
 import { nsSave, nsSaveVerified, nsLoadTextIfExists, nsLoadBytesIfExists, nsDelete } from "@/lib/native-storage";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs } from "@/lib/project-json";
 import type { ProjectJson, ProjectJsonDoc } from "@/lib/project-json";
 import {
   Select,
@@ -947,6 +948,19 @@ function ProjectsContent() {
     }
   };
 
+  // 网页预览：进查看器的只看模式（锁屏样子 + 播放/时钟/录制），
+  // from=projects 让预览页的返回回到项目列表，不去查看器图库。
+  // 云端项目本机还没有文件，先打开下载到本机再预览，明说不静默跳走。
+  const previewProject = (project: any) => {
+    if (project.isCloudOnly) {
+      setMessageDialogTitle('先下载到本机');
+      setMessageDialogContent('这个项目只在云端，点“打开项目”下载到本机后，再点预览就能看锁屏效果。');
+      setMessageDialogOpen(true);
+      return;
+    }
+    window.location.href = `/editor/${project.id}?view=1&from=projects`;
+  };
+
   const handleImportClick = () => setIsImportDialogOpen(true);
   const handleImportCAClick = () => {
     setIsImportDialogOpen(false);
@@ -984,11 +998,7 @@ function ProjectsContent() {
     const width = Math.round(tendies.project.width);
     const height = Math.round(tendies.project.height);
 
-    await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled: !!tendies.wallpaper });
-    // 原包原样存一份：导出「原样直通」直接用它打标，场景数据一字不动。存不下不影响导入。
-    if (tendies.originalBytes) {
-      try { await nsSave(id, "original.tendies", tendies.originalBytes); } catch { }
-    }
+    await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled: !!tendies.wallpaper || !!tendies.depthSignal });
     const folder = `${name}.ca`;
     const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
     const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
@@ -1013,7 +1023,8 @@ function ProjectsContent() {
         doc.states as any,
         doc.stateOverrides as any,
         doc.stateTransitions as any,
-        doc.wallpaperParallaxGroups as any
+        doc.wallpaperParallaxGroups as any,
+        docName === 'Background' ? 'Background' : docName === 'Floating' ? 'Floating' : undefined
       );
     };
 
@@ -1121,12 +1132,11 @@ function ProjectsContent() {
       const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
       const assetManifest = `<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<caml xmlns=\"http://www.apple.com/CoreAnimation/1.0\">\n  <MicaAssetManifest>\n    <modules type=\"NSArray\"/>\n  </MicaAssetManifest>\n</caml>`;
       const root = dual ? dual.floating.root : bundle.root;
-      const gyroEnabled = root?.children?.some((child: AnyLayer) => ['BACKGROUND', 'FLOATING'].includes(child.name)) ?? false;
+      const hasDepthLayer = (l: any): boolean => !!l?.depthSettings || (l?.children || []).some(hasDepthLayer);
+      const gyroEnabled = (root?.children?.some((child: AnyLayer) => ['BACKGROUND', 'FLOATING'].includes(child.name)) ?? false)
+        || (dual ? ((dual.floating.wallpaperParallaxGroups?.length ?? 0) > 0 || (dual.background.wallpaperParallaxGroups?.length ?? 0) > 0 || hasDepthLayer(dual.floating.root) || hasDepthLayer(dual.background.root))
+                 : ((bundle?.wallpaperParallaxGroups?.length ?? 0) > 0 || hasDepthLayer(bundle?.root)));
       await createProject({ id,name, createdAt: new Date().toISOString(), width, height, gyroEnabled });
-      // .ca 包的原始字节留底（存成 original.ca，不是完整 tendies，直通导出不认它）。
-      if (bundle?.originalBytes) {
-        try { await nsSave(id, "original.ca", bundle.originalBytes); } catch { }
-      }
 
       const mkCaml = async (layers: AnyLayer[]) => {
         const { serializeCAML } = await import('@/lib/ca/serialize/serializeCAML');
@@ -1143,14 +1153,15 @@ function ProjectsContent() {
         const states = (dual ? dual.floating.states : bundle.states) as any;
         const stateOverrides = (dual ? dual.floating.stateOverrides : bundle.stateOverrides) as any;
         const stateTransitions = (dual ? dual.floating.stateTransitions : bundle.stateTransitions) as any;
-        const wallpaperParallaxGroups = bundle?.wallpaperParallaxGroups;
+        const wallpaperParallaxGroups = dual ? dual.floating.wallpaperParallaxGroups : bundle?.wallpaperParallaxGroups;
         return serializeCAML(
           group,
           { id, name, width, height, background: root?.backgroundColor ?? '#e5e7eb', geometryFlipped: ((dual?.project.geometryFlipped) ?? (bundle?.project.geometryFlipped ?? 0)) as 0|1 } as any,
           states,
           stateOverrides,
           stateTransitions,
-          wallpaperParallaxGroups
+          wallpaperParallaxGroups,
+          dual ? 'Floating' : undefined
         );
       };
       if (dual) {
@@ -1175,7 +1186,7 @@ function ProjectsContent() {
           geometryFlipped: ((dual.project.geometryFlipped) as 0|1),
           children: bgLayers,
         } as any;
-        const camlBackground = serializeCAML(bgGroup, { id, name, width, height, background: (bgRoot?.backgroundColor ?? '#e5e7eb'), geometryFlipped: dual.project.geometryFlipped } as any, dual.background.states as any, dual.background.stateOverrides as any, dual.background.stateTransitions as any);
+        const camlBackground = serializeCAML(bgGroup, { id, name, width, height, background: (bgRoot?.backgroundColor ?? '#e5e7eb'), geometryFlipped: dual.project.geometryFlipped } as any, dual.background.states as any, dual.background.stateOverrides as any, dual.background.stateTransitions as any, dual.background.wallpaperParallaxGroups as any, 'Background');
         await putTextFile(id, `${folder}/Background.ca/main.caml`, camlBackground);
         await putTextFile(id, `${folder}/Background.ca/index.xml`, indexXml);
         await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest);
@@ -1248,7 +1259,7 @@ function ProjectsContent() {
       const name = await ensureUniqueProjectName(fileName);
       const width = Math.round(tendies.project.width);
       const height = Math.round(tendies.project.height);
-      const gyroEnabled = !!tendies.wallpaper;
+      const gyroEnabled = !!tendies.wallpaper || !!tendies.depthSignal;
       await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled });
 
       const toDoc = (bundle: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any } | undefined): ProjectJsonDoc => {
@@ -1269,36 +1280,38 @@ function ProjectsContent() {
       };
       const bgRoot = (tendies.background?.root || tendies.floating?.root) as any;
       const background = bgRoot?.backgroundColor ?? "#e5e7eb";
+      // 分层深景包合并回 BACKGROUND/FLOATING 两组（逆操作），导回就有深景。
+      const { docs } = mergeLayeredDepthDocs(
+        { background: toDoc(tendies.background), floating: toDoc(tendies.floating), wallpaper: toDoc(tendies.wallpaper) },
+        { width, height, background, force: !!tendies.depthSignal && !tendies.wallpaper }
+      );
       const json: ProjectJson = {
         version: 1,
         meta: { id, name, width, height, background, geometryFlipped: tendies.project.geometryFlipped, gyroEnabled },
         activeCA: gyroEnabled ? "wallpaper" : "floating",
-        docs: {
-          background: toDoc(tendies.background),
-          floating: toDoc(tendies.floating),
-          wallpaper: toDoc(tendies.wallpaper),
-        },
+        docs,
       };
 
       // 图片先写共享 assets/（同名先到先得，与迁移规则一致），写失败直接报错，不留半成品进编辑器。
       const written = new Set<string>();
       const bundles = [tendies.floating, tendies.background, tendies.wallpaper];
+      const assetJobs: Array<{ filename: string; data: Blob }> = [];
       for (const bundle of bundles) {
         const assets = (bundle?.assets || {}) as Record<string, CAAsset>;
         for (const [filename, asset] of Object.entries(assets)) {
           if (written.has(filename)) continue;
           written.add(filename);
-          const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
-          await nsSave(id, `assets/${filename}`, data);
+          assetJobs.push({ filename, data: asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]) });
         }
       }
+      let assetCursor = 0;
+      await Promise.all(Array.from({ length: Math.min(6, assetJobs.length) }, async () => {
+        while (assetCursor < assetJobs.length) {
+          const job = assetJobs[assetCursor++];
+          await nsSave(id, `assets/${job.filename}`, job.data, { verify: false });
+        }
+      }));
       await nsSaveVerified(id, "project.json", JSON.stringify(json));
-
-      // 原包原样存一份：导出「原样直通」直接用它打标，场景数据一字不动
-      //（与查看器分享同款机制）。存不下不影响导入，只是直通导出拿不到原包。
-      if (tendies.originalBytes) {
-        try { await nsSave(id, "original.tendies", tendies.originalBytes); } catch { }
-      }
 
       const idbList = await listProjects();
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
@@ -1608,6 +1621,13 @@ function ProjectsContent() {
                     <ArrowRight className="h-4 w-4 mr-1" /> 壁纸
                   </a>
                 </Button>
+                {/* 网页预览入口：进查看器图库（和项目同一套本机存储），
+                    点任意一张看锁屏效果；from=projects 让图库顶上出“项目”返回键。 */}
+                <Button variant="outline" className="caplay-pill max-md:flex-1 max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap" asChild>
+                  <a href="/viewer.html?from=projects" aria-label="网页预览">
+                    <Eye className="h-4 w-4 mr-1" /> 预览
+                  </a>
+                </Button>
                 <Button variant="outline" className="caplay-pill max-md:flex-1 max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap" onClick={handleImportClick}>
                   <Upload className="h-4 w-4 mr-1" /> 导入
                 </Button>
@@ -1773,7 +1793,7 @@ function ProjectsContent() {
               )}
             </div>
           ) : viewMode === "grid" ? (
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3">
+            <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
               {/* 卡片再缩小：手机 4 列、平板 6 列、桌面 8 列，一屏能看到更多项目；卡内边距和按钮也收紧。 */}
               {filteredProjects.slice(0, visibleCount).map((project) => {
                 const isSelected = selectedIds.includes(project.id);
@@ -1799,7 +1819,7 @@ function ProjectsContent() {
                         </div>
                       )}
                       {/* Preview thumbnail：轻量小图 thumb.jpg，没读到先显示占位 */}
-                      <div className="mb-1 overflow-hidden rounded-md border bg-muted">
+                      <div className="relative mb-1 overflow-hidden rounded-md border bg-muted">
                         <AspectRatio ratio={(project.width || 390) / (project.height || 844)}>
                           {thumbUrls[project.id] ? (
                             <img src={thumbUrls[project.id]} alt={project.name} loading="lazy" className="h-full w-full object-cover" />
@@ -1807,6 +1827,19 @@ function ProjectsContent() {
                             <div className="h-full w-full bg-muted" />
                           )}
                         </AspectRatio>
+                        {/* 网页预览键压在缩略图右上角：卡片窄（手机 4 列），
+                            再加一排按钮会把卡撑高；眼睛键不占布局、点开直接看锁屏。 */}
+                        {!isSelectMode && (
+                          <button
+                            type="button"
+                            aria-label={`网页预览 ${project.name}`}
+                            title="网页预览"
+                            className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full border border-white/35 bg-black/45 text-white backdrop-blur-md"
+                            onClick={(e) => { e.stopPropagation(); previewProject(project); }}
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                       <div className="flex items-start justify-between">
                         <div
@@ -2011,6 +2044,15 @@ function ProjectsContent() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className={`flex-1 ${isSelectMode ? 'opacity-50 pointer-events-none' : ''}`}
+                            disabled={isSelectMode}
+                            onClick={(e) => { e.stopPropagation(); previewProject(project); }}
+                          >
+                            <Eye className="h-4 w-4 mr-1" /> 预览
+                          </Button>
                           <Button
                             size="sm"
                             className={`flex-1 ${isSelectMode ? 'opacity-50 pointer-events-none' : ''}`}

@@ -3,6 +3,7 @@ import { Animations, AnyLayer, CAProject, EmitterLayer, GyroParallaxDictionary, 
 import { CAML_NS } from "./serializeCAML";
 import { findById } from "@/lib/editor/layer-utils";
 import { findPathTo, findPathToByName } from "@/components/editor/canvas-preview/utils/layerTree";
+import { effectiveStateValue } from "../state-value";
 
 function setAttr(el: Element, name: string, value: string | number | undefined) {
   if (value === undefined || value === null || value === '') return;
@@ -69,6 +70,9 @@ export function serializeLayer(
   project?: CAProject,
   wallpaperParallaxGroupsInput?: GyroParallaxDictionary[],
   stateOverridesInput?: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>,
+  // 本文档属于哪张画布（分层导出 Background/Floating 各一份文件时显式传），
+  // 视差表和属性组的 view 以它为准，不靠祖先组名推断（推断错了真机不动）。
+  docView?: string,
 ): Element {
   const elementTypes: Record<string, string> = {
     text: 'CATextLayer',
@@ -84,6 +88,13 @@ export function serializeLayer(
   const el = doc.createElementNS(CAML_NS, elementType);
   setAttr(el, 'id', layer.id);
   setAttr(el, 'name', layer.name);
+  // 深景自有属性：参数/原图/深度图随包走，导回编辑器滑杆原样恢复（往返不丢）。
+  if ((layer as any).depthSettings) {
+    setAttr(el, 'caplayDepthSettings', JSON.stringify((layer as any).depthSettings));
+    if ((layer as any).depthSource) setAttr(el, 'caplayDepthSource', String((layer as any).depthSource).split('/').pop());
+    if ((layer as any).depthMap) setAttr(el, 'caplayDepthMap', String((layer as any).depthMap).split('/').pop());
+    if ((layer as any).depthRecovered) setAttr(el, 'caplayDepthRecovered', '1');
+  }
   setAttr(el, 'bounds', `0 0 ${Math.max(0, layer.size.w)} ${Math.max(0, layer.size.h)}`);
   setAttr(el, 'position', `${layer.position.x} ${layer.position.y}`);
   setAttr(el, 'zPosition', layer.zPosition ?? 0);
@@ -234,7 +245,7 @@ export function serializeLayer(
     const autoReverses = !!videoLayer.autoReverses;
     const syncWWithState = !!videoLayer.syncWWithState;
     const syncStateFrameMode = videoLayer.syncStateFrameMode || {};
-    // 前缀可能是空串（Drift 的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
+    // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
     let framePrefix = videoLayer.framePrefix ?? `${layer.id}_frame_`;
     let frameExtension = videoLayer.frameExtension || '.jpg';
     if (!frameExtension.startsWith('.')) frameExtension = `.${frameExtension}`;
@@ -478,16 +489,16 @@ export function serializeLayer(
       layerName.setAttribute('value', dict.layerName);
       nsDict.appendChild(layerName);
 
+      // map 端点恒写 real（真机验过的分层包就是 real，integer 系统不驱动）。
+      const realVal = (v: number) => Number.isInteger(v) ? `${v}.0` : String(v);
       const mapMaxTo = doc.createElementNS(CAML_NS, 'mapMaxTo');
-      const maxIsInt = Number.isInteger(dict.mapMaxTo);
-      mapMaxTo.setAttribute('type', maxIsInt ? 'integer' : 'real');
-      mapMaxTo.setAttribute('value', String(dict.mapMaxTo));
+      mapMaxTo.setAttribute('type', 'real');
+      mapMaxTo.setAttribute('value', realVal(dict.mapMaxTo));
       nsDict.appendChild(mapMaxTo);
 
       const mapMinTo = doc.createElementNS(CAML_NS, 'mapMinTo');
-      const minIsInt = Number.isInteger(dict.mapMinTo);
-      mapMinTo.setAttribute('type', minIsInt ? 'integer' : 'real');
-      mapMinTo.setAttribute('value', String(dict.mapMinTo));
+      mapMinTo.setAttribute('type', 'real');
+      mapMinTo.setAttribute('value', realVal(dict.mapMinTo));
       nsDict.appendChild(mapMinTo);
 
       const title = doc.createElementNS(CAML_NS, 'title');
@@ -496,7 +507,10 @@ export function serializeLayer(
       nsDict.appendChild(title);
 
       const path = findPathToByName(layer.children || [], dict.layerName);
-      const view = path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating';
+      // view 优先本文档画布（分层文件全文件一个 view），其次条目自带 view，
+      // 最后才靠祖先组名推断。旧写法只靠推断，Background 文件里全写成了 Floating。
+      const view = docView || (dict.view === 'Background' || dict.view === 'Floating' ? dict.view
+        : path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating');
       const viewEl = doc.createElementNS(CAML_NS, 'view');
       viewEl.setAttribute('type', 'string');
       viewEl.setAttribute('value', view);
@@ -510,48 +524,115 @@ export function serializeLayer(
     const wallpaperPropertyGroups = doc.createElementNS(CAML_NS, 'wallpaperPropertyGroups');
     wallpaperPropertyGroups.setAttribute('type', 'NSArray');
 
-    for (const dict of stateOverridesInput?.Locked ?? []) {
-      const currentLayer = findById(layer.children || [], dict.targetId);
-      const path = findPathTo(layer.children || [], dict.targetId);
-      const view = path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating';
+    // 单文件陀螺仪包没有 LKState/LKStateTransition，三态全靠这里的
+    // v_sleep/v_lock/v_home 按上滑进度插值。以前只遍历 Locked 覆盖：
+    // 只在 Unlock/Sleep 改过的位置整条丢掉、缺的态写出 undefined，
+    // 上滑时那一层就一格一格跳（2026-12-23 巨人包 build75/76 仍抖：
+    // 分层导入带深景信号，导出走单文件，LK 切换修复根本没进包）。
+    // 改成三态并集 + 缺值按预览同一口径补（Locked 沿用、Unlock 不外填、
+    // 都没有才模型值，见 lib/ca/state-value）+ 每层补齐
+    // position/bounds/opacity 完整组（照真机能动的单文件包）。
+    // speed/timeOffset 是时间轴自己的，不进属性组，免得系统按上滑
+    // 进度插值速度/时间轴、和 scrub 动画互相打架。
+    type PropEntry = { targetId: string; keyPath: string; values: Record<string, number> };
+    // 静止浮动外壳只许带 speed 开关（见 lib/idle.ts）：外壳上若还留着
+    // 人物同款 position/transform.scale 覆盖（选中外壳拖动/缩放写进去的），
+    // 装机时外壳缩一次、人物再缩一次，人物就多缩一倍、位置也偏
+    // （2026-12-23 巨人包实证：外壳和三笠各一份 scale 0.42，装机人物
+    // 正好是预览的 0.42 倍；预览里外壳的浮动动画把缩放盖住，看不出来）。
+    // 导出时剥掉外壳的非 speed 覆盖，人物自己的覆盖原样保留。
+    const idleWrapperIds = new Set<string>();
+    const collectIdleWrappers = (list: any[]) => {
+      for (const l of list || []) {
+        if (l?.idleRootFor || l?.id === 'morphIdleRoot' || String(l?.id || '').startsWith('idleRoot-')) idleWrapperIds.add(l.id);
+        if (l?.children?.length) collectIdleWrappers(l.children);
+      }
+    };
+    collectIdleWrappers(layer.children || []);
+    const propMap = new Map<string, PropEntry>();
+    const modelValOf = (l: any, keyPath: string): number | undefined => {
+      switch (keyPath) {
+        case 'position.x': return l?.position?.x;
+        case 'position.y': return l?.position?.y;
+        case 'bounds.size.width': return l?.size?.w;
+        case 'bounds.size.height': return l?.size?.h;
+        case 'opacity': return l?.opacity ?? 1;
+        case 'cornerRadius': return l?.cornerRadius ?? 0;
+        case 'zPosition': return l?.zPosition ?? 0;
+        case 'transform.scale': case 'transform.scale.xy':
+        case 'transform.scale.x': case 'transform.scale.y':
+          // 模型缩放写在图层 transform 里（折叠后人物缩放就在这），
+          // 写死 1 会把缺态补成原尺寸，和预览对不上。
+          return typeof l?.scale === 'number' ? l.scale : 1;
+        case 'transform.rotation.z': return l?.rotation ?? 0;
+        case 'transform.rotation.x': return l?.rotationX ?? 0;
+        case 'transform.rotation.y': return l?.rotationY ?? 0;
+        default: return undefined;
+      }
+    };
+    for (const state of ['Locked', 'Unlock', 'Sleep']) {
+      for (const dict of stateOverridesInput?.[state] ?? []) {
+        if (dict.keyPath === 'speed' || dict.keyPath === 'timeOffset') continue;
+        if (idleWrapperIds.has(dict.targetId) && dict.keyPath !== 'zPosition') continue;
+        if (typeof dict.value !== 'number') continue;
+        const key = `${dict.targetId}\n${dict.keyPath}`;
+        const entry = propMap.get(key) ?? { targetId: dict.targetId, keyPath: dict.keyPath, values: {} };
+        entry.values[state] = dict.value;
+        propMap.set(key, entry);
+      }
+    }
+    // 完整组：BACKGROUND/FLOATING 下每层补 position/bounds/opacity。
+    // 带同 keyPath 启用动画的层跳过那一条（浮动外壳/时间轴自己在动，
+    // 属性组再写位置会和动画打架）；组本身不补（视差可能挂在组上）。
+    const collectLayers = (list: any[]) => {
+      for (const l of list || []) {
+        if (l.name !== 'BACKGROUND' && l.name !== 'FLOATING' && !idleWrapperIds.has(l.id)) {
+          for (const keyPath of ['position.x', 'position.y', 'bounds.size.width', 'bounds.size.height', 'opacity']) {
+            const key = `${l.id}\n${keyPath}`;
+            if (propMap.has(key)) continue;
+            if ((l.animations || []).some((a: any) => a?.enabled && a.keyPath === keyPath)) continue;
+            const v = modelValOf(l, keyPath);
+            if (typeof v !== 'number') continue;
+            propMap.set(key, { targetId: l.id, keyPath, values: { Locked: v, Unlock: v, Sleep: v } });
+          }
+        }
+        if (l.children?.length) collectLayers(l.children);
+      }
+    };
+    collectLayers(layer.children || []);
+
+    const writtenProp = new Set<string>();
+    for (const entry of propMap.values()) {
+      const currentLayer = findById(layer.children || [], entry.targetId);
       if (!currentLayer) continue;
+      // 属性组按图层名寻址，同名同属性只写一条，后写的会盖前写的。
+      const nameKey = `${currentLayer.name}\n${entry.keyPath}`;
+      if (writtenProp.has(nameKey)) continue;
+      writtenProp.add(nameKey);
+      const path = findPathTo(layer.children || [], entry.targetId);
+      const view = docView || (path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating');
+      const model = modelValOf(currentLayer, entry.keyPath);
+      const pick = (state: string) => effectiveStateValue(entry.values, state, model) ?? 0;
+      const isRotation = entry.keyPath.startsWith('transform.rotation.');
+      const fmt = (v: number) => isRotation ? degToRad(v).toFixed(5) : String(v);
       const nsDict = doc.createElementNS(CAML_NS, 'NSDictionary');
       const image = doc.createElementNS(CAML_NS, 'image');
       image.setAttribute('type', 'null');
       nsDict.appendChild(image);
       const keyPath = doc.createElementNS(CAML_NS, 'keyPath');
       keyPath.setAttribute('type', 'string');
-      keyPath.setAttribute('value', dict.keyPath);
+      keyPath.setAttribute('value', entry.keyPath);
       nsDict.appendChild(keyPath);
       const layerName = doc.createElementNS(CAML_NS, 'layerName');
       layerName.setAttribute('type', 'string');
       layerName.setAttribute('value', currentLayer.name);
       nsDict.appendChild(layerName);
-
-      const isRotation = dict.keyPath === 'transform.rotation.z' || dict.keyPath === 'transform.rotation.x' || dict.keyPath === 'transform.rotation.y';
-
-      let HomeValue = stateOverridesInput?.Unlock.find((d) => d.keyPath === dict.keyPath && d.targetId === dict.targetId)?.value;
-      let SleepValue = stateOverridesInput?.Sleep.find((d) => d.keyPath === dict.keyPath && d.targetId === dict.targetId)?.value;
-      let LockedValue = dict.value;
-
-      if (isRotation) {
-        if (typeof HomeValue === 'number') HomeValue = degToRad(HomeValue).toFixed(5);
-        if (typeof SleepValue === 'number') SleepValue = degToRad(SleepValue).toFixed(5);
-        if (typeof LockedValue === 'number') LockedValue = degToRad(LockedValue).toFixed(5);
+      for (const [tag, state] of [['v_home', 'Unlock'], ['v_lock', 'Locked'], ['v_sleep', 'Sleep']] as const) {
+        const el = doc.createElementNS(CAML_NS, tag);
+        el.setAttribute('type', 'real');
+        el.setAttribute('value', fmt(pick(state)));
+        nsDict.appendChild(el);
       }
-
-      const v_home = doc.createElementNS(CAML_NS, 'v_home');
-      v_home.setAttribute('type', 'real');
-      v_home.setAttribute('value', String(HomeValue));
-      nsDict.appendChild(v_home);
-      const v_lock = doc.createElementNS(CAML_NS, 'v_lock');
-      v_lock.setAttribute('type', 'real');
-      v_lock.setAttribute('value', String(LockedValue));
-      nsDict.appendChild(v_lock);
-      const v_sleep = doc.createElementNS(CAML_NS, 'v_sleep');
-      v_sleep.setAttribute('type', 'real');
-      v_sleep.setAttribute('value', String(SleepValue));
-      nsDict.appendChild(v_sleep);
       const viewEl = doc.createElementNS(CAML_NS, 'view');
       viewEl.setAttribute('type', 'string');
       viewEl.setAttribute('value', view);

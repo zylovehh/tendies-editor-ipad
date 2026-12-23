@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnyLayer } from "@/lib/ca/types";
 import { findPathTo } from "../../canvas-preview/utils/layerTree";
 import { useTimeline } from "@/context/TimelineContext";
+import { shiftAnimationValues } from "@/lib/editor/shift-animations";
+import { hasJumpAnimation } from "@/lib/jump";
 
 const DimensionViewable = {
   name: "dimensionViewable",
@@ -72,6 +74,7 @@ export function MoveableOverlay({
 }) {
   const {
     updateLayer,
+    dragJumpLayer,
     viewDoc,
     doc,
   } = useEditor();
@@ -105,10 +108,78 @@ export function MoveableOverlay({
 
   const path = findPathTo(renderedLayers, selectedLayer?.id ?? '');
 
+  // 画布拖动/旋转/缩放提交时，关键帧动画跟着平移同样的差值（跟几何页
+  // 输入框同一套）。以前这里只写图层位置，跳跃这类绝对值关键帧还记着
+  // 老位置，松手就被动画拽回去，看着就是不能调图层位置。
+  // 动画要从原文档 doc 里拿：selectedLayer 是当前尺寸的显示副本，
+  // 非手机尺寸时它的动画值是缩放过的，写回原文档会把数值写错。
+  const commitWithAnimationShift = (
+    patch: Partial<AnyLayer>,
+    shifts: Array<{ keyPath: string; delta: number }>,
+  ) => {
+    if (!selectedLayer) return;
+    const findBase = (layers: AnyLayer[] | undefined): AnyLayer | undefined => {
+      for (const l of layers || []) {
+        if (l.id === selectedLayer.id) return l;
+        const sub = findBase(l.children);
+        if (sub) return sub;
+      }
+      return undefined;
+    };
+    const baseLayer = doc
+      ? Object.values(doc.docs).map((d: any) => findBase(d.layers)).find(Boolean)
+      : undefined;
+    // 跳跃图层缩放时中心跟着挪的那截位置：走拖动定起点/落点那条路，
+    // 不然位置写进状态覆盖、跟跳跃关键帧打架。尺寸照常写。
+    // 基础状态 dragJumpLayer 不接，落回下面普通平移。
+    if (
+      hasJumpAnimation(baseLayer) &&
+      (patch as any).position &&
+      shifts.length > 0 &&
+      shifts.every((s) => s.keyPath === 'position.x' || s.keyPath === 'position.y')
+    ) {
+      const dx = shifts.find((s) => s.keyPath === 'position.x')?.delta ?? 0;
+      const dy = shifts.find((s) => s.keyPath === 'position.y')?.delta ?? 0;
+      if (dragJumpLayer(selectedLayer.id, dx, dy)) {
+        const { position: _pos, ...rest } = patch as any;
+        if (Object.keys(rest).length > 0) updateLayer(selectedLayer.id, rest);
+        return;
+      }
+    }
+    const shifted = shiftAnimationValues(baseLayer?.animations, shifts);
+    if (!shifted) {
+      updateLayer(selectedLayer.id, patch);
+      return;
+    }
+    const inState = !!activeState && activeState !== 'Base State' && activeState !== '基础状态';
+    if (inState) {
+      // 选了状态时：位置/旋转进状态覆盖，动画打在基础图层上，分两次提交。
+      updateLayer(selectedLayer.id, patch);
+      updateLayer(selectedLayer.id, { animations: shifted } as Partial<AnyLayer>);
+    } else {
+      updateLayer(selectedLayer.id, { ...patch, animations: shifted } as Partial<AnyLayer>);
+    }
+  };
+
   useEffect(() => {
     if (!selectedLayer) return;
     setTargetRef(document.getElementById(selectedLayer.id));
   }, [selectedLayer, path]);
+
+  // 切状态/改动画后图层被动画挪到别处（比如解锁态跳跃落点），选中框
+  // 默认还停在基础位置，跟图对不上，拖落点时手不知道抓哪。等状态
+  // 过渡播完再量一次框，让框跟到图现在站的地方。
+  const animSignature = selectedLayer ? JSON.stringify(selectedLayer.animations ?? []) : "";
+  useEffect(() => {
+    if (!selectedLayer) return;
+    const raf = requestAnimationFrame(() => moveableRef.current?.updateRect());
+    const timer = setTimeout(() => moveableRef.current?.updateRect(), 900);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeState, animSignature, selectedLayer?.id, selectedLayer?.position?.x, selectedLayer?.position?.y]);
 
   if (!selectedLayer) return null;
   const isResizing = currentSize.w !== null || currentSize.h !== null;
@@ -164,13 +235,26 @@ export function MoveableOverlay({
         target
       }) => {
         if (!selectedLayer || (!currentTranslation.x && !currentTranslation.y)) return;
-        // 画布上拖出来的是当前尺寸的坐标，写回原文档前换算回画布坐标。
-        updateLayer(selectedLayer.id, {
-          position: {
-            x: (selectedLayer.position.x + currentTranslation.x) / sx,
-            y: (selectedLayer.position.y + currentTranslation.y) / sy,
+        // 跳跃图层分状态拖：锁屏/休眠拖定起点、解锁拖定落点，
+        // 处理了就不用普通平移（那会把起点落点一起挪）。
+        if (dragJumpLayer(selectedLayer.id, currentTranslation.x / sx, currentTranslation.y / sy)) {
+          setCurrentTranslation({ x: 0, y: 0 });
+          return;
+        }
+        // 画布上拖出来的是当前尺寸的坐标，写回原文档前换算回画布坐标；
+        // 关键帧按换算后的差值一起平移，动画路径跟着图层走。
+        commitWithAnimationShift(
+          {
+            position: {
+              x: (selectedLayer.position.x + currentTranslation.x) / sx,
+              y: (selectedLayer.position.y + currentTranslation.y) / sy,
+            },
           },
-        });
+          [
+            { keyPath: 'position.x', delta: currentTranslation.x / sx },
+            { keyPath: 'position.y', delta: currentTranslation.y / sy },
+          ],
+        );
         setCurrentTranslation({
           x: 0,
           y: 0,
@@ -195,7 +279,11 @@ export function MoveableOverlay({
       }}
       onRotateEnd={() => {
         if (!selectedLayer) return;
-        updateLayer(selectedLayer.id, { rotation: -currentRotation });
+        const nextRotation = -currentRotation;
+        commitWithAnimationShift(
+          { rotation: nextRotation },
+          [{ keyPath: 'transform.rotation.z', delta: nextRotation - (selectedLayer.rotation ?? 0) }],
+        );
       }}
 
       resizable={!isDisabled}
@@ -256,16 +344,22 @@ export function MoveableOverlay({
           const sinT = Math.sin(theta);
           const worldDx = cosT * dx - sinT * dy;
           const worldDy = sinT * dx + cosT * dy;
-          updateLayer(selectedLayer.id, {
-            size: {
-              w: Math.round(currentSize.w / sx),
-              h: Math.round(currentSize.h / sy),
+          commitWithAnimationShift(
+            {
+              size: {
+                w: Math.round(currentSize.w / sx),
+                h: Math.round(currentSize.h / sy),
+              },
+              position: {
+                x: selectedLayer.position.x / sx + (worldDx * scale) / 2,
+                y: selectedLayer.position.y / sy + (worldDy * scale) / 2,
+              },
             },
-            position: {
-              x: selectedLayer.position.x / sx + (worldDx * scale) / 2,
-              y: selectedLayer.position.y / sy + (worldDy * scale) / 2,
-            },
-          });
+            [
+              { keyPath: 'position.x', delta: (worldDx * scale) / 2 },
+              { keyPath: 'position.y', delta: (worldDy * scale) / 2 },
+            ],
+          );
         }
 
         setCurrentTranslation({

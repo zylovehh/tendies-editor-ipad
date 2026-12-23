@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { useEditor } from "@/components/editor/editor-context";
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { CanvasPreview } from "@/components/editor/canvas-preview";
-import { Play, Download, Clock, ArrowLeft, Share2, Film } from "lucide-react";
+import { Play, Download, Clock, ArrowLeft, Share2, Film, Smartphone } from "lucide-react";
 import { ViewerVideosPanel } from "@/components/editor/viewer-videos-panel";
 import { saveBlobToLocal } from "@/lib/viewer-save";
 import { getViewerSaveDir, DEFAULT_VIEWER_SAVE_DIR } from "@/app/viewer/page";
 import { setViewerLiveUnlockProgress, setViewerLiveSleepProgress } from "@/lib/viewer-live-state";
 import { CLOCK_STYLES } from "@/lib/clock-glass";
+import { viewerVersionLabel } from "@/lib/viewer-version";
 
 // 查看器只看模式的预览页：锁屏样子 + 大播放/暂停 + 可调时钟 + 保存预览视频。
 // 锁屏（DevicePreview）由 CanvasPreview 的 defaultShowPreview 打开。
@@ -22,15 +23,18 @@ import { CLOCK_STYLES } from "@/lib/clock-glass";
 //   录的时候不自动解锁，用户自己在锁屏上往上滑解锁，手指滑多少录多少，
 //   手动解锁的操作画面也录进去。
 // - 点“调时钟”：调时钟上下位置、颜色、粗细、透明度、拉长拉短，改完就记住，录出来的视频也是这个样子。拉长拉短只拉竖向，原位置不动。
-export function ViewerPreview({ projectName, onBack }: { projectName: string; onBack: () => void }) {
+// inEditor=true 是在壁纸坊里看预览：真机预览/分享到壁纸匣是查看器 App 的
+// 原生桥，壁纸坊里没有，这两个键藏掉不留死路；查看器版本号也不显示，
+// 免得和壁纸坊自己的版本号混。返回/播放/时钟/录制/视频照常用。
+export function ViewerPreview({ projectName, onBack, inEditor = false }: { projectName: string; onBack: () => void; inEditor?: boolean }) {
   const { doc } = useEditor();
   const [clockY, setClockY] = useLocalStorage<number>("caplay_viewer_clock_y", 0);
   // 时钟自定义（和手机锁屏一样）：颜色、粗细（形状）、透明度、拉长拉短，存在本地，下次打开还记得。
   const [clockColor, setClockColor] = useLocalStorage<string>("caplay_viewer_clock_color", "#ffffff");
-  const [clockWeight, setClockWeight] = useLocalStorage<number>("caplay_viewer_clock_weight", 700);
+  const [clockWeight, setClockWeight] = useLocalStorage<number>("caplay_viewer_clock_weight", 600);
   const [clockOpacity, setClockOpacity] = useLocalStorage<number>("caplay_viewer_clock_opacity", 1);
   const [clockStretch, setClockStretch] = useLocalStorage<number>("caplay_viewer_clock_stretch", 1);
-  const [clockStyle, setClockStyle] = useLocalStorage<string>("caplay_viewer_clock_style", "rounded");
+  const [clockStyle, setClockStyle] = useLocalStorage<string>("caplay_viewer_clock_style", "default");
   const [clockMode, setClockMode] = useLocalStorage<string>("caplay_viewer_clock_mode", "glass");
   const clockSnapshotRef = useRef<any>(null);
   const openClockPanel = () => {
@@ -67,9 +71,21 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
   }, [showClockPanel]);
   // 录制视频管理面板：点底部“视频”打开列表；录完自动打开并播放刚录的那份。
   const [showVideos, setShowVideos] = useState(false);
+  // 倾斜视差权限：有些系统要用户点一下才给姿态数据，第一次点按时顺手要。
+  useEffect(() => {
+    const ask = () => {
+      const DOE = (window as any).DeviceOrientationEvent;
+      if (DOE && typeof DOE.requestPermission === "function") DOE.requestPermission().catch(() => {});
+    };
+    window.addEventListener("pointerdown", ask, { once: true });
+    return () => window.removeEventListener("pointerdown", ask);
+  }, []);
   const [initialVideoPath, setInitialVideoPath] = useState<string | null>(null);
 
   const wallpaperName = projectName || doc?.meta.name || "wallpaper";
+  // 顶栏显示版本号，和列表页一样，装的是哪一版一眼确认。
+  const [versionLabel, setVersionLabel] = useState("");
+  useEffect(() => { if (!inEditor) setVersionLabel(viewerVersionLabel()); }, [inEditor]);
 
   // 播放 = 播一次“锁屏 → 上滑解锁 → 到桌面”的交互过程，不是左右晃。
   // 锁屏上等 1 秒再上滑解锁，1 秒滑完，到桌面等着，过程长一点、明显一点；
@@ -88,7 +104,7 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
   // 录的时候不自动解锁：用户自己在锁屏上往上滑解锁，手指滑多少录多少，
   // 手动解锁的操作画面也录进去。
   // 文件名和壁纸同名（xxx.mp4），以后传目录时一眼就能对上。
-  // 清晰优先：1080 宽、H.264、约 5Mbps、30fps（60fps 在 WKWebView 里容易掉帧，不上）。
+  // 目录规格：540 宽对齐比例、H.264、无音频、约 1.5Mbps、30fps，体积别太大。
   const recordStopRef = useRef(false);
   const startRecording = async () => {
     if (recording) return;
@@ -123,8 +139,8 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
       const { recordWallpaperPreview } = await import("@/lib/viewer-record");
       const blob = await recordWallpaperPreview({
         doc: doc as any,
-        width: 1080,
-        videoBitsPerSecond: 5_000_000,
+        width: 540,
+        videoBitsPerSecond: 1_500_000,
         unlocked,
         autoUnlock: false,
         live: true,
@@ -149,7 +165,11 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
           setInitialVideoPath(path);
           setShowVideos(true);
         }
-      } catch { /* 视频存不进项目不影响已保存到“文件”的那份 */ }
+      } catch (e) {
+        // 不许静默吞：存进“文件”的那份还在，但视频列表里没有，要明说原因。
+        console.error("addRecording failed", e);
+        setRecordStatus("视频已保存到“文件”，但没存进视频列表，请再录一次或告诉我这句提示。");
+      }
     } catch (err) {
       console.error("record preview failed", err);
       setRecordStatus("录制失败，请重试。");
@@ -213,9 +233,60 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
     }
   };
 
+  // 原生真机预览：把项目号发给原生，原生读原包用系统引擎全屏播，
+  // 导入进来看到的就是真机样子。网页预览保留（深景压时钟、录制走网页）。
+  // 点壁纸进来默认网页预览（2026-12-21 哥哥定）：不自动进真机预览，
+  // 想看真机样子点右上角大按钮；关掉真机预览回到本页，
+  // 录制/时钟/分享照常用。
+  // 打开锁：自动开和手动点共用同一把，打开中二次触发直接忽略，
+  // 按钮同时禁用（build21 二次打开一直加载的教训）。
+  const nativeOpeningRef = useRef(false);
+  const [nativeOpening, setNativeOpening] = useState(false);
+  const nativeOpenTimerRef = useRef<number | null>(null);
+  const releaseNativeOpenLock = () => {
+    nativeOpeningRef.current = false;
+    setNativeOpening(false);
+    if (nativeOpenTimerRef.current != null) {
+      window.clearTimeout(nativeOpenTimerRef.current);
+      nativeOpenTimerRef.current = null;
+    }
+  };
+  const openNativePreview = () => {
+    if (nativeOpeningRef.current) return;
+    const projectId = (doc as any)?.meta?.id;
+    if (!projectId) {
+      setRecordStatus("打不开真机预览：找不到这个壁纸的项目。");
+      return;
+    }
+    const handler = (window as any)?.webkit?.messageHandlers?.tendiesNativePreview;
+    if (!handler) {
+      setRecordStatus("真机预览要在壁纸查看器 App 里打开。");
+      return;
+    }
+    nativeOpeningRef.current = true;
+    setNativeOpening(true);
+    setRecordStatus("正在打开真机预览…");
+    // 结果回调不回也不能把按钮锁死：20 秒自动放锁并明说。
+    nativeOpenTimerRef.current = window.setTimeout(() => {
+      releaseNativeOpenLock();
+      setRecordStatus("真机预览打开超时，请再点一次。");
+    }, 20000);
+    (window as any).__tendiesNativePreviewResult = (_id: string, ok: boolean, message: string) => {
+      releaseNativeOpenLock();
+      if (!ok) setRecordStatus(message ? `真机预览打开失败：${message}` : "真机预览打开失败，请重试。");
+      else setRecordStatus("");
+    };
+    try {
+      handler.postMessage({ projectId, name: wallpaperName });
+    } catch {
+      releaseNativeOpenLock();
+      setRecordStatus("真机预览打开失败：和 App 没连上，请关掉重开再试。");
+    }
+  };
+
   return (
     <div
-      className="relative flex flex-col bg-background"
+      className="viewer-shell relative flex flex-col"
       style={{
         height: `calc(100dvh - var(--unofficial-banner-height, 0px))`,
         paddingTop: "env(safe-area-inset-top)",
@@ -223,98 +294,143 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
       }}
     >
       {/* 顶栏只剩壁纸名，返回键挪到左下角（顶上贴着状态栏，按钮放那儿难按又挡字）。 */}
-      <div className="flex items-center justify-center px-3 py-3 border-b shrink-0">
-        <span className="font-medium text-base truncate">{wallpaperName}</span>
+      <div className="viewer-header relative flex shrink-0 items-center justify-center px-3 py-2">
+        {versionLabel && (
+          <span data-viewer-build className="absolute left-4 top-1/2 -translate-y-1/2 text-[11px]" style={{ color: "var(--v-muted)" }}>
+            {versionLabel}
+          </span>
+        )}
+        <span className="max-w-[42%] truncate text-[15px] font-semibold tracking-tight">{wallpaperName}</span>
+        {!inEditor && (
+        <button
+          onClick={openNativePreview}
+          disabled={nativeOpening}
+          aria-label="真机预览"
+          style={{
+            position: "absolute",
+            right: 14,
+            top: "50%",
+            transform: "translateY(-50%)",
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            borderRadius: 9999,
+            padding: "7px 12px",
+            fontSize: 13,
+            fontWeight: 700,
+            color: "#07131f",
+            background: "linear-gradient(180deg, #bfe6ff, #7cc7ff)",
+            border: "1px solid rgba(255,255,255,0.55)",
+            boxShadow: "0 6px 20px rgba(80,160,240,0.45)",
+            zIndex: 5,
+          }}
+        >
+          <Smartphone className="h-4 w-4" strokeWidth={2.2} />
+          真机预览
+        </button>
+        )}
       </div>
-      <div className="flex-1 min-h-0 px-4 py-5 overflow-hidden">
-        <CanvasPreview defaultShowPreview hideChrome screenSwipeUnlock onPhoneStateChange={(s) => { setUnlocked(s === "Unlock"); setPhoneState(s); }} autoUnlockSignal={autoUnlockSignal} autoLockSignal={autoLockSignal} autoSleepSignal={autoSleepSignal} autoWakeSignal={autoWakeSignal} />
+      <div className="flex-1 min-h-0 px-3 py-3 overflow-hidden">
+        <CanvasPreview defaultShowPreview hideChrome screenSwipeUnlock tiltParallax onPhoneStateChange={(s) => { setUnlocked(s === "Unlock"); setPhoneState(s); }} autoUnlockSignal={autoUnlockSignal} autoLockSignal={autoLockSignal} autoSleepSignal={autoSleepSignal} autoWakeSignal={autoWakeSignal} />
       </div>
       {/* 底部 Dock 栏：跟苹果 Dock 一样，圆角浮条，五个按钮一排，带弹跳动画。
           返回、播放、时钟、录制、分享。 */}
-      <div className="shrink-0 px-4 pb-2 pt-1">
+      <div className="shrink-0 px-3 pb-1.5 pt-0.5">
         <div
-          className="mx-auto max-w-[520px] rounded-[28px] border bg-background/80 backdrop-blur-xl shadow-lg px-3 py-3 flex items-center justify-center gap-2"
+          className="viewer-glass mx-auto flex max-w-[540px] items-center justify-center gap-0.5 rounded-[24px] px-1.5 py-1.5"
           style={{ animation: "dock-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both" }}
         >
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
             onClick={onBack}
-            aria-label="返回查看器"
+            aria-label={inEditor ? "返回" : "返回查看器"}
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
             返回
           </button>
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
             onClick={togglePlay}
             aria-label="播放解锁到桌面"
           >
-            <Play className="h-4 w-4" />
+            <Play className="h-[18px] w-[18px]" strokeWidth={1.9} />
             播放
           </button>
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
+            data-on={showClockPanel}
             onClick={() => (showClockPanel ? setShowClockPanel(false) : openClockPanel())}
             aria-label="调时钟"
           >
-            <Clock className="h-4 w-4" />
+            <Clock className="h-[18px] w-[18px]" strokeWidth={1.9} />
             时钟
           </button>
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
+            data-rec={recording}
             onClick={toggleRecording}
             aria-label="录制预览视频"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-[18px] w-[18px]" strokeWidth={1.9} />
             {recording ? "停止" : "录制"}
           </button>
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
             onClick={() => { setInitialVideoPath(null); setShowVideos(true); }}
             aria-label="录制的视频"
           >
-            <Film className="h-4 w-4" />
+            <Film className="h-[18px] w-[18px]" strokeWidth={1.9} />
             视频
           </button>
+          {!inEditor && (
           <button
-            className="caplay-pill px-1 py-2 text-xs border flex flex-col items-center justify-center gap-0.5 min-h-[52px] flex-1 transition-transform duration-200 active:scale-90"
+            className="viewer-dock-btn"
             style={{ transitionTimingFunction: "cubic-bezier(0.34, 1.56, 0.64, 1)" }}
             onClick={shareWallpaper}
             disabled={sharing}
             aria-label="分享到壁纸匣"
           >
-            <Share2 className="h-4 w-4" />
+            <Share2 className="h-[18px] w-[18px]" strokeWidth={1.9} />
             分享
           </button>
+          )}
         </div>
-        {recordStatus && <div className="text-sm text-muted-foreground text-center truncate mt-2">{recordStatus}</div>}
+        {recordStatus && (
+          <div className="mx-auto mt-2.5 w-fit max-w-full truncate rounded-full px-3.5 py-1.5 text-center text-[12px]" title={recordStatus}
+            style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.1)", color: "var(--v-muted)" }}>
+            {recordStatus}
+          </div>
+        )}
         <style>{`@keyframes dock-pop { 0% { transform: scale(0.85) translateY(16px); opacity: 0; } 60% { transform: scale(1.04) translateY(0); opacity: 1; } 100% { transform: scale(1) translateY(0); opacity: 1; } }`}</style>
         {showClockPanel && (
-          <div data-clock-panel className="absolute left-3 right-3 bottom-28 z-50 mx-auto max-w-[520px] rounded-[36px] px-5 py-3 flex flex-col gap-2.5 max-h-[58dvh] overflow-y-auto text-white"
-            style={{ background: "linear-gradient(180deg, rgba(70,70,80,0.55), rgba(28,28,34,0.62))", backdropFilter: "blur(28px) saturate(1.6)", WebkitBackdropFilter: "blur(28px) saturate(1.6)", boxShadow: "inset 0 1px 1px rgba(255,255,255,0.5), inset 0 0 0 0.5px rgba(255,255,255,0.25), 0 18px 50px rgba(0,0,0,0.45)" }}>
+          <div data-clock-panel className="absolute bottom-28 left-3 right-3 z-50 mx-auto flex max-h-[58dvh] max-w-[540px] flex-col gap-2.5 overflow-y-auto rounded-[32px] px-5 py-4 text-white"
+            style={{ background: "linear-gradient(180deg, rgba(38,48,66,0.62), rgba(13,17,24,0.72))", backdropFilter: "blur(28px) saturate(1.6)", WebkitBackdropFilter: "blur(28px) saturate(1.6)", boxShadow: "inset 0 1px 1px rgba(255,255,255,0.5), inset 0 0 0 0.5px rgba(255,255,255,0.25), 0 18px 50px rgba(0,0,0,0.45)" }}>
             <div className="flex items-center justify-between">
               <button className="rounded-full px-4 py-1.5 text-sm" style={{ background: "rgba(255,255,255,0.16)", boxShadow: "inset 0 1px 1px rgba(255,255,255,0.4)" }} onClick={cancelClockPanel}>取消</button>
               <span className="font-medium">字体与颜色</span>
               <button className="rounded-full px-4 py-1.5 text-sm font-medium" style={{ background: "rgba(255,255,255,0.92)", color: "#111" }} onClick={() => setShowClockPanel(false)}>完成</button>
             </div>
-            <div className="flex gap-4 overflow-x-auto pb-1 px-1">
+            <div className="scrollbar-hide flex gap-4 overflow-x-auto pb-1 px-1">
               {CLOCK_STYLES.map((s) => (
                 <button key={s.id} data-clock-style={s.id} className="shrink-0 rounded-2xl px-3 py-2"
-                  style={(clockStyle || "rounded") === s.id ? { outline: "2px solid rgba(255,255,255,0.85)", outlineOffset: 2, background: "rgba(255,255,255,0.10)" } : undefined}
+                  style={(clockStyle || "default") === s.id ? { outline: "2px solid rgba(255,255,255,0.85)", outlineOffset: 2, background: "rgba(255,255,255,0.10)" } : undefined}
                   onClick={() => setClockStyle(s.id)} aria-label={`时钟样式 ${s.name}`}>
                   <span style={{ fontFamily: s.fontFamily, fontWeight: s.sampleWeight, fontSize: 32, lineHeight: "36px" }}>12</span>
                 </button>
               ))}
             </div>
-            <input type="range" min={300} max={900} step={100} value={clockWeight || 700} aria-label="时钟粗细"
-              onChange={(e) => setClockWeight(Number(e.target.value))} className="w-full h-8" style={{ accentColor: "#ffffff" }} />
+            <div className="flex items-center gap-3 text-sm">
+              <span className="w-14 shrink-0 opacity-80">粗细</span>
+              <input type="range" min={300} max={900} step={100} value={clockWeight || 600} aria-label="时钟粗细"
+                onChange={(e) => setClockWeight(Number(e.target.value))} className="h-8 flex-1" style={{ accentColor: "#ffffff" }} />
+            </div>
             <div className="h-px" style={{ background: "rgba(255,255,255,0.18)" }} />
-            <div className="flex items-center gap-4 overflow-x-auto px-1 py-1">
+            <div className="scrollbar-hide flex items-center gap-4 overflow-x-auto px-1 py-1">
               <button className="h-9 w-9 rounded-full shrink-0" aria-label="时钟颜色 渐变"
                 style={{ background: "conic-gradient(#7ee8c7,#64d2ff,#bf5af2,#ff9a3d,#7ee8c7)", outline: "2px solid #fff", outlineOffset: 2 }}
                 onClick={() => setClockColor("#ffffff")} />
@@ -326,8 +442,11 @@ export function ViewerPreview({ projectName, onBack }: { projectName: string; on
               <input type="color" value={clockColor || "#ffffff"} onChange={(e) => setClockColor(e.target.value)}
                 className="h-9 w-9 shrink-0 cursor-pointer bg-transparent border-0 p-0" aria-label="自定义时钟颜色" />
             </div>
-            <input type="range" min={30} max={100} step={1} value={Math.round((clockOpacity ?? 1) * 100)} aria-label="时钟透明度"
-              onChange={(e) => setClockOpacity(Number(e.target.value) / 100)} className="w-full h-8" style={{ accentColor: "#ffffff" }} />
+            <div className="flex items-center gap-3 text-sm">
+              <span className="w-14 shrink-0 opacity-80">透明度</span>
+              <input type="range" min={30} max={100} step={1} value={Math.round((clockOpacity ?? 1) * 100)} aria-label="时钟透明度"
+                onChange={(e) => setClockOpacity(Number(e.target.value) / 100)} className="h-8 flex-1" style={{ accentColor: "#ffffff" }} />
+            </div>
             <div className="flex items-center gap-3 text-sm">
               <span className="w-14 shrink-0 opacity-80">高度</span>
               <input type="range" min={70} max={320} step={1} value={Math.round((clockStretch ?? 1) * 100)} aria-label="时钟高度"

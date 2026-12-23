@@ -3,6 +3,7 @@ import { parseCAML, parseStates, parseStateOverrides, parseStateTransitions, par
 import { serializeCAML } from './serialize/serializeCAML';
 import { maybeDecryptWallive1 } from './wallive1';
 import { normalizeImportedVideoLayers } from '../video-frames';
+import { bakedTransitionAnimation, holdThenFlipTransitionAnimation, transitionDurationFor } from './transition-anim';
 
 const INDEX_XML_BASENAME = 'index.xml';
 const DEFAULT_SCENE = 'main.caml';
@@ -43,51 +44,16 @@ export type DualCABundle = {
   background: Omit<CAProjectBundle, 'project'>;
 };
 
-export type TendiesStructureInfo = {
-  wallpaperPlistPath: string | null;
-  caDirs: string[];
-  roles: { background?: string; floating?: string; foreground?: string };
-  hasRuntimeSnapshot: boolean;
-  hasRenderingConfiguration: boolean;
-  hasScratch: boolean;
-  fileCount: number;
-};
-
 export type TendiesBundle = {
   project: { width: number; height: number; geometryFlipped: 0 | 1 };
   floating?: Omit<CAProjectBundle, 'project'>;
   background?: Omit<CAProjectBundle, 'project'>;
   wallpaper?: Omit<CAProjectBundle, 'project'>;
-  // 导入时的原包字节（WALLIVE1 已解密成 zip），导出「原样直通」模式直接用它打标，
-  // 场景数据一字不动；调用方存进项目存储 original.tendies（与查看器分享同款机制）。
-  originalBytes?: ArrayBuffer;
-  // 原包结构信息：有哪些场景目录、角色指派、有没有 RuntimeSnapshot / 渲染配置 / scratch 缓存。
-  originalStructure?: TendiesStructureInfo;
+  // 深景/陀螺仪信号：视差表非空、Clownfish_ 前缀、wantsDeviceMotion、
+  // renderingConfiguration 任一命中。分层包没有 wallpaper.ca，只看
+  // wallpaper 在不在会把深景包判成普通包（导回没深景）。
+  depthSignal?: boolean;
 };
-
-// 从路径列表里解析 Wallpaper.plist 指到的 .ca 目录（大小写不敏感）。
-function resolveCaDirFromPaths(paths: string[], caRef: string): string | null {
-  const normRef = caRef.replace(/\\/g, '/');
-  const lowerRef = normRef.toLowerCase();
-
-  const direct = paths.find(p => p.toLowerCase().startsWith(lowerRef + '/'));
-  if (direct) {
-    const parts = direct.split('/');
-    const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
-    if (idx >= 0) return parts.slice(0, idx + 1).join('/') + '/';
-  }
-
-  const base = normRef.split('/').pop() || normRef;
-  const candidate = paths.find(p => {
-    const segs = p.toLowerCase().split('/');
-    return segs.some(seg => seg === base.toLowerCase());
-  });
-  if (!candidate) return null;
-  const parts = candidate.split('/');
-  const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
-  if (idx < 0) return null;
-  return parts.slice(0, idx + 1).join('/') + '/';
-}
 
 // Import a .zip containing both Background.ca and Floating.ca. If both are not present, throw an error.
 export async function unpackDualCAZip(file: Blob): Promise<DualCABundle> {
@@ -139,6 +105,7 @@ export async function unpackDualCAZip(file: Blob): Promise<DualCABundle> {
     const states = parseStates(camlStr);
     const stateOverrides = parseStateOverrides(camlStr);
     const stateTransitions = parseStateTransitions(camlStr);
+    const wallpaperParallaxGroups = parseWallpaperParallaxGroups(camlStr);
     const assets: CAProjectBundle['assets'] = {};
     for (const p of paths) {
       if (!p.toLowerCase().startsWith(baseDir.toLowerCase())) continue;
@@ -177,7 +144,7 @@ export async function unpackDualCAZip(file: Blob): Promise<DualCABundle> {
         if (!assets[name]) assets[name] = { path: (info as any).path, data: (info as any).data };
       }
     } catch { }
-    return { root, states, stateOverrides, stateTransitions, assets } as Omit<CAProjectBundle, 'project'>;
+    return { root, states, stateOverrides, stateTransitions, wallpaperParallaxGroups, assets } as Omit<CAProjectBundle, 'project'>;
   };
 
   const floating = await readDoc(floatingDir);
@@ -321,25 +288,58 @@ export async function packCA(bundle: CAProjectBundle): Promise<Blob> {
     const states = (bundle.states || []).filter((n) => !/^base(\s*state)?$/i.test((n || '').trim()));
     const overrides = bundle.stateOverrides || {};
     const anyProvided = Array.isArray(bundle.stateTransitions) && bundle.stateTransitions.length > 0;
-    if (anyProvided) return bundle.stateTransitions;
+    // 导入包自带弹簧/通配切换不原样保留：那正是上滑抖的写法（旧版导出
+    // 的包导回来再导出会把弹簧带回去，build75 修了默认却没修这条）。
+    const hasSpring = anyProvided && bundle.stateTransitions!.some((tr: any) => tr.fromState === '*' || tr.toState === '*' || (tr.elements || []).some((e: any) => e.animation?.type === 'CASpringAnimation'));
+    if (anyProvided && !hasSpring) {
+      // speed 切换元素改保持型：慢慢插值 speed 会让浮动相位倒退来回
+      // 跳，上滑抖；只剥掉也不行，状态控制器会自己按进度插值状态值
+      // （2026-12-23 巨人对照包实证）。全程保持、末尾翻转。
+      const speedValueOf = (state: string, targetId: string) => {
+        const found = ((bundle.stateOverrides || {})[state] || []).find((o: any) => o.targetId === targetId && o.keyPath === 'speed');
+        return typeof found?.value === 'number' ? found.value : undefined;
+      };
+      return bundle.stateTransitions!.map((tr: any) => ({
+        ...tr,
+        elements: (tr.elements || []).flatMap((e: any) => {
+          if (e.keyPath !== 'speed') return [e];
+          const from = speedValueOf(tr.fromState, e.targetId);
+          const to = speedValueOf(tr.toState, e.targetId);
+          if (typeof from !== 'number' || typeof to !== 'number' || from === to) return [];
+          return [{ ...e, animation: holdThenFlipTransitionAnimation('speed', from, to, transitionDurationFor(tr.fromState, tr.toState)) }];
+        }),
+      }));
+    }
     const gens: Array<{ fromState: string; toState: string; elements: Array<{ targetId: string; keyPath: string; animation?: any }> }> = [];
     const ensure = (fromState: string, toState: string) => {
       let tr = gens.find((t) => t.fromState === fromState && t.toState === toState);
       if (!tr) { tr = { fromState, toState, elements: [] }; gens.push(tr); }
       return tr;
     };
+    // 显式状态对 + 烘焙关键帧，不用默认弹簧 + 通配：上滑 scrub 时弹簧
+    // 时长被反复重算、画面抖（2026-12-23 真机实证）。见 transition-anim。
+    const valueOf = (state: string, targetId: string, keyPath: string) => {
+      const found = (overrides[state] || []).find((o: any) => o.targetId === targetId && o.keyPath === keyPath);
+      return typeof found?.value === 'number' ? found.value : undefined;
+    };
+    const keys = new Set<string>();
     for (const s of states) {
-      const list = overrides[s] || [];
-      if (!list.length) continue;
-      for (const ov of list) {
-        const anim = { type: 'CASpringAnimation', damping: 50, mass: 2, stiffness: 300, velocity: 0, duration: 0.8, fillMode: 'backwards', keyPath: ov.keyPath };
-        ensure('*', s).elements.push({ targetId: ov.targetId, keyPath: ov.keyPath, animation: anim });
-        ensure(s, '*').elements.push({ targetId: ov.targetId, keyPath: ov.keyPath, animation: anim });
+      for (const ov of overrides[s] || []) {
+        if (typeof ov.value === 'number' && ov.keyPath !== 'timeOffset') keys.add(`${ov.targetId}\n${ov.keyPath}`);
       }
     }
-    for (const s of states) {
-      if (!gens.find(g => g.fromState === '*' && g.toState === s)) gens.push({ fromState: '*', toState: s, elements: [] });
-      if (!gens.find(g => g.fromState === s && g.toState === '*')) gens.push({ fromState: s, toState: '*', elements: [] });
+    for (const fromState of states) {
+      for (const toState of states) {
+        if (fromState === toState) continue;
+        const tr = ensure(fromState, toState);
+        for (const key of keys) {
+          const [targetId, keyPath] = key.split('\n');
+          const from = valueOf(fromState, targetId, keyPath);
+          const to = valueOf(toState, targetId, keyPath);
+          if (typeof from !== 'number' || typeof to !== 'number' || from === to) continue;
+          tr.elements.push({ targetId, keyPath, animation: keyPath === 'speed' ? holdThenFlipTransitionAnimation(keyPath, from, to, transitionDurationFor(fromState, toState)) : bakedTransitionAnimation(keyPath, from, to, transitionDurationFor(fromState, toState)) });
+        }
+      }
     }
     return gens;
   };
@@ -392,8 +392,6 @@ export async function packCA(bundle: CAProjectBundle): Promise<Blob> {
 export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(file);
-  // 原始文件字节留底（.ca 包存成 original.ca，不冒充完整 tendies，直通导出不认它）。
-  const originalBytes = await file.arrayBuffer();
 
   let indexXml = await zip.file(INDEX_XML_BASENAME)?.async('string');
   if (!indexXml) indexXml = await zip.file('Index.xml')?.async('string');
@@ -505,7 +503,7 @@ export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   // 视频图层收成帧存：帧数按上限截断、超画布的帧缩到画布像素、视频文件不存。
   await normalizeImportedVideoLayers({ root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups }, project.width, project.height);
 
-  return { project, root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups, originalBytes };
+  return { project, root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups };
 }
 
 export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
@@ -513,13 +511,8 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   const zipFile = await maybeDecryptWallive1(file);
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(zipFile);
-  // 原包字节留底：解密后的 zip 完整保留，导出直通模式直接用它（存进项目存储 original.tendies）。
-  const originalBytes = await zipFile.arrayBuffer();
 
   const paths = Object.keys(zip.files).map(p => p.replace(/\\/g, '/'));
-  // Wallpaper.plist 里的角色指派（backgroundAnimationFileName / floatingAnimationFileNameKey /
-  // foregroundAnimationFileName），比文件名猜测权威；前景场景编辑器没有单独画布，并进 floating。
-  const plistRoles: { background?: string; floating?: string; foreground?: string } = {};
 
   const hasMercuryPoster = paths.some(path =>
     path.toLowerCase().includes('com.apple.mercuryposter')
@@ -549,22 +542,28 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
           if (!caNames.includes(text)) caNames.push(text);
         }
 
-        // 角色指派：plist 里这三个键后面跟的字符串就是各场景的 .ca 文件名。
-        const keyEls = Array.from(doc.getElementsByTagName('key')) as Element[];
-        for (const k of keyEls) {
-          const kt = (k.textContent || '').trim();
-          let role: 'background' | 'floating' | 'foreground' | null = null;
-          if (kt === 'backgroundAnimationFileName') role = 'background';
-          else if (kt === 'floatingAnimationFileNameKey') role = 'floating';
-          else if (kt === 'foregroundAnimationFileName') role = 'foreground';
-          if (!role) continue;
-          let vEl = k.nextElementSibling as Element | null;
-          while (vEl && vEl.tagName.toLowerCase() !== 'string') vEl = vEl.nextElementSibling as Element | null;
-          const txt = vEl?.textContent?.trim();
-          if (txt) plistRoles[role] = txt;
-        }
+        const resolveCaDir = (caRef: string): string | null => {
+          const normRef = caRef.replace(/\\/g, '/');
+          const lowerRef = normRef.toLowerCase();
 
-        const resolveCaDir = (caRef: string): string | null => resolveCaDirFromPaths(paths, caRef);
+          const direct = paths.find(p => p.toLowerCase().startsWith(lowerRef + '/'));
+          if (direct) {
+            const parts = direct.split('/');
+            const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
+            if (idx >= 0) return parts.slice(0, idx + 1).join('/') + '/';
+          }
+
+          const base = normRef.split('/').pop() || normRef;
+          const candidate = paths.find(p => {
+            const segs = p.toLowerCase().split('/');
+            return segs.some(seg => seg === base.toLowerCase());
+          });
+          if (!candidate) return null;
+          const parts = candidate.split('/');
+          const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
+          if (idx < 0) return null;
+          return parts.slice(0, idx + 1).join('/') + '/';
+        };
 
         const resolvedDirs: string[] = [];
         for (const caRef of caNames) {
@@ -627,22 +626,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   if (!floatingPath) floatingPath = findCAPath('floating');
   if (!backgroundPath) backgroundPath = findCAPath('background');
   if (!wallpaperPath) wallpaperPath = findCAPath('wallpaper.ca');
-
-  // Wallpaper.plist 的角色指派最后拍板（比文件名猜测权威）：指到哪个目录就是哪个画布。
-  // 前景场景（foregroundAnimationFileName）编辑器没有单独画布，读出来并进 floating
-  // （图层追加在最后、盖在最上面），预览和编辑导出不再丢前景。
-  let foregroundPath: string | null = null;
-  if (plistRoles.background) {
-    const d = resolveCaDirFromPaths(paths, plistRoles.background);
-    if (d) backgroundPath = d;
-  }
-  if (plistRoles.floating) {
-    const d = resolveCaDirFromPaths(paths, plistRoles.floating);
-    if (d) floatingPath = d;
-  }
-  if (plistRoles.foreground) {
-    foregroundPath = resolveCaDirFromPaths(paths, plistRoles.foreground);
-  }
 
   if (!floatingPath && !backgroundPath && !wallpaperPath) {
     throw new Error('TENDIES_MISSING_CA_FILES: No floating.ca, background.ca, or wallpaper.ca found');
@@ -728,28 +711,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   const background = backgroundPath ? await readCADir(backgroundPath) : undefined;
   const wallpaper = wallpaperPath ? await readCADir(wallpaperPath) : undefined;
 
-  // 前景场景并进 floating 画布：图层追加到最后（盖在最上面），资源同名不覆盖。
-  // 只在非陀螺（floating/background 分画布）布局下做；wallpaper 单画布没有前景概念。
-  if (foregroundPath && !wallpaper) {
-    const target = floating || background;
-    if (target) {
-      try {
-        const fg = await readCADir(foregroundPath);
-        const fgRoot = fg.root as AnyLayer;
-        const fgChildren = Array.isArray(fgRoot?.children) ? fgRoot.children : (fgRoot ? [fgRoot] : []);
-        const tRoot = target.root as AnyLayer;
-        tRoot.children = [
-          ...(Array.isArray(tRoot?.children) ? tRoot.children : (tRoot ? [tRoot] : [])),
-          ...fgChildren,
-        ];
-        for (const [k, v] of Object.entries(fg.assets || {})) {
-          if (!target.assets) target.assets = {};
-          if (!target.assets[k]) target.assets[k] = v;
-        }
-      } catch { /* 前景读不出来不影响主画布导入 */ }
-    }
-  }
-
   const anyRoot = (floating?.root || background?.root || wallpaper?.root) as AnyLayer | undefined;
   const width = Math.max(0, anyRoot?.size?.w || 390);
   const height = Math.max(0, anyRoot?.size?.h || 844);
@@ -760,22 +721,37 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   if (background) await normalizeImportedVideoLayers(background, width, height);
   if (wallpaper) await normalizeImportedVideoLayers(wallpaper, width, height);
 
-  const originalStructure: TendiesStructureInfo = {
-    wallpaperPlistPath: paths.find(p => p.toLowerCase().endsWith('wallpaper.plist')) || null,
-    caDirs: [floatingPath, backgroundPath, wallpaperPath, foregroundPath].filter((d): d is string => !!d),
-    roles: { ...plistRoles },
-    hasRuntimeSnapshot: paths.some(p => /runtimesnapshot/i.test(p)),
-    hasRenderingConfiguration: paths.some(p => /renderingconfiguration\.plist$/i.test(p)),
-    hasScratch: paths.some(p => /(^|\/)scratch\//i.test(p)),
-    fileCount: paths.length,
-  };
+  // 深景/陀螺仪信号汇总（任一命中就算）：视差表非空、深景层自有属性、
+  // Clownfish_ 前缀目录、renderingConfiguration 文件、清单 wantsDeviceMotion。
+  let depthSignal = [floating, background, wallpaper].some(
+    (b) => (b?.wallpaperParallaxGroups?.length ?? 0) > 0
+  );
+  if (!depthSignal) {
+    const hasDepthLayer = (l: any): boolean =>
+      !!l?.depthSettings || (l?.children || []).some(hasDepthLayer);
+    depthSignal = [floating, background, wallpaper].some((b) => b?.root && hasDepthLayer(b.root));
+  }
+  if (!depthSignal) {
+    depthSignal = paths.some((p) =>
+      p.split('/').some((seg) => seg.startsWith('Clownfish_'))
+      || p.toLowerCase().endsWith('renderingconfiguration.plist'));
+  }
+  if (!depthSignal) {
+    try {
+      const plistPath = paths.find((p) => p.toLowerCase().endsWith('wallpaper.plist'));
+      const entry = plistPath ? zip.file(plistPath) : null;
+      const raw = entry ? await entry.async('string') : '';
+      // XML 清单要值是 true；二进制清单里出现这个键即算（普通模板没有这个键）。
+      depthSignal = /<key>wantsDeviceMotion<\/key>\s*<true\/>/.test(raw)
+        || (raw.includes('wantsDeviceMotion') && !raw.includes('<plist'));
+    } catch { /* 清单读不到不挡导入 */ }
+  }
 
   return {
     project: { width, height, geometryFlipped: geom },
     floating,
     background,
     wallpaper,
-    originalBytes,
-    originalStructure,
+    depthSignal,
   };
 }

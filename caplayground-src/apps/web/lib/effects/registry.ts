@@ -24,6 +24,11 @@ export function getEffectScheme(id: string): EffectScheme | undefined {
   return listEffectSchemes().find((s) => s.id === id);
 }
 
+// 是不是运行时导入的特效（不是内置的）：导入的默认带上滑进度。
+export function isImportedEffectScheme(id: string): boolean {
+  return runtimeSchemes.has(id) && !BUILTIN_EFFECT_SCHEMES.some((s) => s.id === id);
+}
+
 function checkScheme(v: unknown): { ok: true; scheme: EffectScheme } | { ok: false; error: string } {
   if (!v || typeof v !== "object") return { ok: false, error: "特效文件没有导出特效对象" };
   const s = v as Partial<EffectScheme>;

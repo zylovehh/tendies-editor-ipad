@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { BulkAnimationInput } from "./BulkAnimationInput";
 import { useEditor } from "../../editor-context";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Checkbox } from "@/components/ui/checkbox";
+import { hasJumpAnimation, jumpSettingsOf, type JumpSettings } from "@/lib/jump";
+import { idleStateOf } from "@/lib/idle";
 
 const supportedAnimations = [
   "position",
@@ -74,6 +76,7 @@ export function AnimationsTab({
 
   return (
     <div className="space-y-2">
+      <JumpSection selectedBase={selectedBase} />
       <IdleMotionSection selectedBase={selectedBase} />
       <MorphTimingSection selectedBase={selectedBase} />
       <Select
@@ -116,43 +119,124 @@ export function AnimationsTab({
   );
 }
 
+
+// 跳跃动画：选个图层点一下加上（图层面板顶栏也有按钮），这里调参数：
+// 跳高、方向、落点、压扁、回弹、空中大小、旋转、空中透明度、时长、跟进度/循环。
+// 滑杆拖动第一下记历史、中间值不记，撤销能回到拖之前。
+function JumpSection({ selectedBase }: { selectedBase: AnyLayer }) {
+  const { setJumpSettings, toggleJumpAnimation } = useEditor();
+  const dragRef = useRef(false);
+  if (!selectedBase || selectedBase.name === "FLOATING" || selectedBase.name === "BACKGROUND") return null;
+  const has = hasJumpAnimation(selectedBase);
+  const s = jumpSettingsOf(selectedBase);
+  const change = (patch: Partial<JumpSettings>) => {
+    setJumpSettings(patch, { transient: dragRef.current });
+    dragRef.current = true;
+  };
+  const commit = () => { dragRef.current = false; };
+  const sliderRow = (
+    label: string,
+    value: number,
+    display: string,
+    min: number,
+    max: number,
+    step: number,
+    patch: (v: number) => Partial<JumpSettings>,
+  ) => (
+    <div className="flex items-center gap-2">
+      <Label className="w-12 shrink-0 text-[11px]">{label}</Label>
+      <Slider
+        value={[value]}
+        min={min}
+        max={max}
+        step={step}
+        onValueChange={(v) => change(patch(v[0]))}
+        onValueCommit={commit}
+        className="w-full min-w-0"
+      />
+      <span className="w-8 shrink-0 text-right text-[11px] text-muted-foreground">{display}</span>
+    </div>
+  );
+  const segRow = <T extends string>(
+    label: string,
+    value: T,
+    options: Array<[T, string]>,
+    patch: (v: T) => Partial<JumpSettings>,
+  ) => (
+    <div className="flex items-center gap-2">
+      <Label className="w-12 shrink-0 text-[11px]">{label}</Label>
+      <div className="flex min-w-0 flex-1 gap-1">
+        {options.map(([v, text]) => (
+          <Button
+            key={v}
+            size="sm"
+            variant={value === v ? "default" : "outline"}
+            className="h-7 min-w-0 flex-1 px-0.5 text-[11px]"
+            onClick={() => setJumpSettings(patch(v))}
+          >
+            {text}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div className="w-full min-w-0 space-y-2 overflow-hidden rounded-md border p-2">
+      <div className="flex items-center justify-between gap-1">
+        <Label className="min-w-0 truncate">跳跃动画</Label>
+        {has ? (
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-destructive" onClick={() => toggleJumpAnimation()}>
+            删除跳跃
+          </Button>
+        ) : (
+          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => setJumpSettings({})}>
+            加上跳跃
+          </Button>
+        )}
+      </div>
+      {has && (
+        <>
+          {segRow("方式", s.mode, [["progress", "跟进度"], ["loop", "循环跳"]], (v) => ({ mode: v }))}
+          {segRow("方向", s.direction, [["up", "原地"], ["left", "向左"], ["right", "向右"]], (v) => ({ direction: v }))}
+          {sliderRow("跳高", s.height, `${s.height}`, 0, 240, 1, (v) => ({ height: v }))}
+          {sliderRow("跳几下", s.count ?? 1, `${s.count ?? 1}下`, 1, 10, 1, (v) => ({ count: Math.round(v) }))}
+          {sliderRow("落点左右", s.landX, `${s.landX}`, -500, 500, 1, (v) => ({ landX: v }))}
+          {sliderRow("落点上下", s.landY, `${s.landY}`, -500, 500, 1, (v) => ({ landY: v }))}
+          {sliderRow("压扁", s.squash, s.squash.toFixed(2), 0, 2, 0.05, (v) => ({ squash: v }))}
+          {sliderRow("回弹", Math.round(s.rebound * 100), `${Math.round(s.rebound * 100)}%`, 0, 60, 1, (v) => ({ rebound: v / 100 }))}
+          {sliderRow("空中大小", Math.round((s.size ?? 1) * 100), `${Math.round((s.size ?? 1) * 100)}%`, 50, 200, 5, (v) => ({ size: v / 100 }))}
+          {sliderRow("旋转", s.rotation, `${s.rotation}°`, -30, 30, 0.5, (v) => ({ rotation: v }))}
+          {sliderRow("透明度", Math.round(s.opacity * 100), `${Math.round(s.opacity * 100)}%`, 0, 100, 1, (v) => ({ opacity: v / 100 }))}
+          {sliderRow("时长", s.duration, `${s.duration.toFixed(1)}s`, 0.6, 4, 0.1, (v) => ({ duration: Math.round(v * 10) / 10 }))}
+          <p className="text-xs text-muted-foreground">
+            {s.mode === "progress"
+              ? "跟上滑进度：滑多少跳多少，停住定格，回滑倒退。锁屏拖图层定起点，切解锁拖图层定落点。"
+              : "循环跳：自己一直跳，跳到落点再跳回来。锁屏拖图层定起点，切解锁拖图层定落点。"}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 // 静止浮动：不上滑时上下/左右循环动，变形之后也能在这里改。
-// 人物变形时间轴的浮动挂在外壳 morphIdleRoot 上，这里读外壳的动画显示当前设置。
+// 浮动动画挂在外壳图层上（lib/idle.ts），这里读外壳的设置；
+// 旧项目直接挂图层的那条也认，改一次自动换成外壳。
+// 滑杆拖动第一下记历史、中间值不记，撤销能回到拖之前。
 function IdleMotionSection({ selectedBase }: { selectedBase: AnyLayer }) {
   const { doc, setLayerIdleMotion } = useEditor();
-  const findInTree = (layers: AnyLayer[] | undefined, id: string): AnyLayer | undefined => {
-    for (const l of layers || []) {
-      if (l.id === id) return l;
-      const hit = findInTree(l.children, id);
-      if (hit) return hit;
-    }
-    return undefined;
+  const dragRef = useRef(false);
+  if (!selectedBase || selectedBase.name === "FLOATING" || selectedBase.name === "BACKGROUND") return null;
+  const activeDoc = doc?.docs?.[doc.activeCA];
+  const idle = idleStateOf(activeDoc?.layers, selectedBase.id, activeDoc?.stateOverrides);
+  const { motion, amplitude, duration, lockedFloat, homeFloat, targetId } = idle;
+  const apply = (m: typeof motion, amp: number, dur: number, locked: boolean, home: boolean, transient = false) => {
+    if (targetId) setLayerIdleMotion(targetId, m, amp, dur, locked, home, { transient });
   };
-  const activeLayers = doc?.docs?.[doc.activeCA]?.layers;
-  // 变身后点画布容易选中某个变形块而不是时间轴：只要选中的层在变形时间轴
-  // 里面（或就是时间轴/浮动外壳），浮动就加到整个变形上，不加到单个块上。
-  const morphTimeline = findInTree(activeLayers, "morphTimeline");
-  const insideMorph = !!morphTimeline && !!selectedBase &&
-    (selectedBase.id === "morphTimeline" || selectedBase.id === "morphIdleRoot" ||
-      !!findInTree(morphTimeline.children, selectedBase.id));
-  const isMorph = insideMorph;
-  const targetId = isMorph ? "morphTimeline" : selectedBase?.id;
-  const holder = isMorph ? findInTree(activeLayers, "morphIdleRoot") : selectedBase;
-  const idleAnim = holder?.animations?.find((a) => (a as any).idleMotion);
-  const motion: "none" | "vertical" | "horizontal" = !idleAnim
-    ? "none"
-    : idleAnim.keyPath === "position.y" ? "vertical" : "horizontal";
-  const nums = (idleAnim?.values || []).filter((v): v is number => typeof v === "number");
-  const amplitude = nums.length ? Math.round((Math.max(...nums) - Math.min(...nums)) / 2) : 6;
-  const duration = idleAnim?.durationSeconds ?? 3.2;
-  // 锁屏/桌面单独开关（休眠固定不动）：读三态 speed 覆盖，没写默认都飘。
-  const speedTargetId = isMorph ? "morphIdleRoot" : selectedBase?.id;
-  const overrides = doc?.docs?.[doc.activeCA]?.stateOverrides || {};
-  const speedOf = (state: string) =>
-    overrides[state]?.find((o) => o.targetId === speedTargetId && o.keyPath === "speed")?.value;
-  const lockedFloat = speedOf("Locked") !== 0;
-  const homeFloat = speedOf("Unlock") !== 0;
-  if (!selectedBase) return null;
+  const drag = (fn: () => void) => {
+    fn();
+    dragRef.current = true;
+  };
   return (
     <div className="space-y-2 rounded-md border p-2">
       <Label>静止浮动（不上滑时循环动）</Label>
@@ -167,7 +251,7 @@ function IdleMotionSection({ selectedBase }: { selectedBase: AnyLayer }) {
             size="sm"
             variant={motion === value ? "default" : "outline"}
             className="flex-1"
-            onClick={() => targetId && setLayerIdleMotion(targetId, value, amplitude, duration, lockedFloat, homeFloat)}
+            onClick={() => apply(value, amplitude, duration, lockedFloat, homeFloat)}
           >
             {label}
           </Button>
@@ -182,7 +266,8 @@ function IdleMotionSection({ selectedBase }: { selectedBase: AnyLayer }) {
               min={1}
               max={24}
               step={1}
-              onValueChange={(v) => targetId && setLayerIdleMotion(targetId, motion, v[0], duration, lockedFloat, homeFloat)}
+              onValueChange={(v) => drag(() => apply(motion, v[0], duration, lockedFloat, homeFloat, dragRef.current))}
+              onValueCommit={() => { dragRef.current = false; }}
               className="w-full"
             />
             <span className="w-8 text-right text-xs text-muted-foreground">{amplitude}</span>
@@ -194,7 +279,8 @@ function IdleMotionSection({ selectedBase }: { selectedBase: AnyLayer }) {
               min={1}
               max={8}
               step={0.1}
-              onValueChange={(v) => targetId && setLayerIdleMotion(targetId, motion, amplitude, Math.round(v[0] * 10) / 10, lockedFloat, homeFloat)}
+              onValueChange={(v) => drag(() => apply(motion, amplitude, Math.round(v[0] * 10) / 10, lockedFloat, homeFloat, dragRef.current))}
+              onValueCommit={() => { dragRef.current = false; }}
               className="w-full"
             />
             <span className="w-8 text-right text-xs text-muted-foreground">{duration.toFixed(1)}s</span>
@@ -203,17 +289,17 @@ function IdleMotionSection({ selectedBase }: { selectedBase: AnyLayer }) {
             <Label className="text-xs">锁屏浮动</Label>
             <Switch
               checked={lockedFloat}
-              onCheckedChange={(v) => targetId && setLayerIdleMotion(targetId, motion, amplitude, duration, !!v, homeFloat)}
+              onCheckedChange={(v) => apply(motion, amplitude, duration, !!v, homeFloat)}
             />
           </div>
           <div className="flex items-center justify-between">
             <Label className="text-xs">桌面浮动</Label>
             <Switch
               checked={homeFloat}
-              onCheckedChange={(v) => targetId && setLayerIdleMotion(targetId, motion, amplitude, duration, lockedFloat, !!v)}
+              onCheckedChange={(v) => apply(motion, amplitude, duration, lockedFloat, !!v)}
             />
           </div>
-          <p className="text-xs text-muted-foreground">休眠时不动。</p>
+          <p className="text-xs text-muted-foreground">休眠时不动。图层摆哪就围着哪飘，拖动、跳跃落点都不受影响。</p>
         </>
       )}
     </div>

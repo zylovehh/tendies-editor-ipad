@@ -86,6 +86,8 @@ export function useAssetUrl({
   ca,
 }: UseAssetUrlOptions): UseAssetUrlResult {
   const { doc } = useEditor();
+  // 缓存键必须带文件名：深景重生成图层 id 不变、文件名变，只按 id 缓存会拿到旧地址白图。
+  cacheKey = `${cacheKey}:${assetSrc || ''}`;
   const projectId = doc?.meta.id ?? "";
   const projectName = doc?.meta.name ?? "";
   const [src, setSrc] = useState<string | null>(() => assetCache.get(cacheKey) as string | null);
@@ -187,6 +189,8 @@ export function useVideoFrames({
   skip = false,
 }: UseVideoFramesOptions): UseVideoFramesResult {
   const { doc } = useEditor();
+  // 缓存键必须带文件名：深景重生成图层 id 不变、文件名变，只按 id 缓存会拿到旧地址白图。
+  cacheKey = `${cacheKey}:${assetSrc || ''}`;
   const projectId = doc?.meta.id ?? "";
   const projectName = doc?.meta.name ?? "";
   const [frames, setFrames] = useState<Map<number, string>>(() => {
@@ -296,6 +300,8 @@ export function useEmitterCellImages({
   skip = false,
 }: UseEmitterCellImagesOptions): UseEmitterCellImagesResult {
   const { doc } = useEditor();
+  // 缓存键必须带文件名：深景重生成图层 id 不变、文件名变，只按 id 缓存会拿到旧地址白图。
+  cacheKey = `${cacheKey}:${assetSrc || ''}`;
   const projectId = doc?.meta.id ?? "";
   const projectName = doc?.meta.name ?? "";
 

@@ -36,11 +36,15 @@ export function serializeCAML(
   stateNamesInput?: string[],
   stateOverridesInput?: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>,
   stateTransitionsInput?: Array<{ fromState: string; toState: string; elements: Array<{ targetId: string; keyPath: string; animation?: any }>; }>,
-  wallpaperParallaxGroupsInput?: GyroParallaxDictionary[]
+  wallpaperParallaxGroupsInput?: GyroParallaxDictionary[],
+  docView?: string
 ): string {
   const doc = document.implementation.createDocument(CAML_NS, 'caml', null);
   const caml = doc.documentElement;
   const isWallpaperCA = root.children?.some((c) => c.name === 'BACKGROUND' || c.name === 'FLOATING');
+  // 分层新格式陀螺仪：Background/Floating 各自 main.caml 根层带本画布视差表，
+  // 三态仍走 LKState（与巨人分层样板同构），不能像单文件那样写空 states。
+  const isLayeredGyroCA = !isWallpaperCA && !!(wallpaperParallaxGroupsInput && wallpaperParallaxGroupsInput.length);
   const capRootLayer: AnyLayer = {
     ...root,
     id: '__capRootLayer__',
@@ -49,12 +53,16 @@ export function serializeCAML(
     children: [root],
   }
 
+  // 分层陀螺仪照真机验过的包走 capRoot 包装：__capRootLayer__（style 挂外层）
+  // > Root Layer > 各变换层。旧写法根层直出、style 挂根层，真机不动。
+  const layeredRoot: AnyLayer = { ...capRootLayer, children: [{ ...root, name: 'Root Layer' }] };
   const rootEl = serializeLayer(
     doc,
-    isWallpaperCA ? root : capRootLayer,
+    isWallpaperCA ? root : isLayeredGyroCA ? layeredRoot : capRootLayer,
     project,
-    isWallpaperCA ? (wallpaperParallaxGroupsInput || []) : undefined,
-    isWallpaperCA ? stateOverridesInput : undefined,
+    isWallpaperCA || isLayeredGyroCA ? (wallpaperParallaxGroupsInput || []) : undefined,
+    isWallpaperCA || isLayeredGyroCA ? stateOverridesInput : undefined,
+    docView,
   );
 
   const scriptComponents = doc.createElementNS(CAML_NS, 'scriptComponents');
@@ -162,7 +170,14 @@ export function serializeCAML(
 
     fixCornerRadiusTransitions(stateName, layerIndex, stateOverridesInput || {});
 
-    const ovs = ((stateOverridesInput || {})[stateName] || []).filter((ov) => !!layerIndex[ov.targetId]);
+    // 静止浮动外壳只许带 speed 开关：外壳上的 position/scale 覆盖会和
+    // 人物自己的叠着缩两次（2026-12-23 巨人包实证，见 serializeLayer）。
+    const isIdleWrapperId = (id: string) => {
+      const l: any = layerIndex[id];
+      return !!l && (!!l.idleRootFor || l.id === 'morphIdleRoot' || String(l.id || '').startsWith('idleRoot-'));
+    };
+    const ovs = ((stateOverridesInput || {})[stateName] || []).filter((ov) =>
+      !!layerIndex[ov.targetId] && !(isIdleWrapperId(ov.targetId) && ov.keyPath !== 'speed' && ov.keyPath !== 'timeOffset' && ov.keyPath !== 'zPosition'));
     for (const ov of ovs) {
       const el = doc.createElementNS(CAML_NS, 'LKStateSetValue');
       el.setAttribute('targetId', ov.targetId);
@@ -177,9 +192,10 @@ export function serializeCAML(
         if (ov.keyPath === 'transform.rotation.z') {
           outVal = Number((ov.value * Math.PI / 180).toFixed(5));
         }
-        if (ov.keyPath === 'position.x' || ov.keyPath === 'position.y') {
-          outVal = Math.round(outVal);
-          vEl.setAttribute('type', 'integer');
+        if (ov.keyPath === 'position.x' || ov.keyPath === 'position.y'
+          || ov.keyPath === 'bounds.size.width' || ov.keyPath === 'bounds.size.height') {
+          // 位置/尺寸三态值恒写 real 不取整（真机验过的分层包同款）。
+          vEl.setAttribute('type', 'real');
         } else if (ov.keyPath === 'opacity' || ov.keyPath === 'speed') {
           // 透明度/速度覆盖写 real（雨滴开关、浮动开关）。
           vEl.setAttribute('type', 'real');
@@ -187,7 +203,7 @@ export function serializeCAML(
           const isInt = Number.isInteger(outVal);
           vEl.setAttribute('type', isInt ? 'integer' : 'real');
         }
-        vEl.setAttribute('value', String(outVal));
+        vEl.setAttribute('value', vEl.getAttribute('type') === 'real' && Number.isInteger(outVal) ? `${outVal}.0` : String(outVal));
       } else {
         vEl.setAttribute('type', 'string');
         vEl.setAttribute('value', String(ov.value));
@@ -218,6 +234,10 @@ export function serializeCAML(
     transition.setAttribute('toState', t.toState);
     const elements = doc.createElementNS(CAML_NS, 'elements');
     for (const elSpec of (t.elements || [])) {
+      // 外壳的非 speed 切换一并剥掉，不然状态值剥了、切换动画还推外壳。
+      const tl: any = layerIndex[elSpec.targetId];
+      if (tl && (!!tl.idleRootFor || tl.id === 'morphIdleRoot' || String(tl.id || '').startsWith('idleRoot-'))
+        && elSpec.keyPath !== 'speed' && elSpec.keyPath !== 'timeOffset' && elSpec.keyPath !== 'zPosition') continue;
       const el = doc.createElementNS(CAML_NS, 'LKStateTransitionElement');
       el.setAttribute('targetId', elSpec.targetId);
       el.setAttribute('key', elSpec.keyPath);
@@ -230,6 +250,9 @@ export function serializeCAML(
         if (typeof elSpec.animation.velocity === 'number') a.setAttribute('velocity', String(elSpec.animation.velocity));
         if (typeof elSpec.animation.duration === 'number') a.setAttribute('duration', String(elSpec.animation.duration));
         if (elSpec.animation.fillMode) a.setAttribute('fillMode', String(elSpec.animation.fillMode));
+        // calculationMode：烘焙关键帧切换要写 linear（原包写法），不写
+        // 系统按默认曲线再插值一遍，scrub 映射就不是烘焙的那条了。
+        if ((elSpec.animation as any).calculationMode) a.setAttribute('calculationMode', String((elSpec.animation as any).calculationMode));
         // removedOnCompletion：开花 timeOffset 切换要写 1（播完摘掉、靠目标态的
         // 模型值 timeOffset=2 留住）；不写时不输出（老行为不变）。
         if (typeof elSpec.animation.removedOnCompletion === 'number') a.setAttribute('removedOnCompletion', String(elSpec.animation.removedOnCompletion));
@@ -278,10 +301,17 @@ export function serializeCAML(
   // Append all elements
   const modules = doc.createElementNS(CAML_NS, 'modules');
   rootEl.appendChild(modules);
-  // 陀螺仪 wallpaper.ca 也要写锁屏状态（Locked/Unlock/Sleep），不然上滑解锁的开花/过渡全丢。
-  // 模板自带的 main.caml 本来就有空的 <states/> 和 <stateTransitions/>，位置就在根图层下，和这里一致。
-  rootEl.appendChild(statesEl);
-  rootEl.appendChild(stateTransitions);
+  // 陀螺仪单文件（ParameterizedCA）不能写 LKState：真机能动的单文件包
+  // （岛屿/红烟/悟空）全是空 <states/>+空 <stateTransitions/>，三态值靠
+  // wallpaperPropertyGroups 的 v_sleep/v_lock/v_home 驱动。混进 LKState
+  // 系统渲染不了，收藏黑屏转圈（2026-12-22 build66 实证）。分层包照旧写满。
+  if (isWallpaperCA) {
+    rootEl.appendChild(doc.createElementNS(CAML_NS, 'states'));
+    rootEl.appendChild(doc.createElementNS(CAML_NS, 'stateTransitions'));
+  } else {
+    rootEl.appendChild(statesEl);
+    rootEl.appendChild(stateTransitions);
+  }
   caml.appendChild(rootEl);
 
   const xml = new XMLSerializer().serializeToString(doc);

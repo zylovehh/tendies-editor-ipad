@@ -39,14 +39,15 @@ async function readDocFromFiles(
     const root = parseCAML(camlContent);
     if (root) {
       const rootLayer = root as any;
-      layers = rootLayer?.name === "Root Layer" && Array.isArray(rootLayer.children) ? rootLayer.children : [rootLayer];
+      layers = ["Root Layer", "Background", "Floating"].includes(rootLayer?.name) && Array.isArray(rootLayer.children) ? rootLayer.children : [rootLayer];
       states = parseStates(main.data);
       stateOverrides = parseStateOverrides(main.data) as any;
-      if (caType === "wallpaper") wallpaperParallaxGroups = parseWallpaperParallaxGroups(main.data);
+      // 三画布都读视差表：分层深景包的视差表在 Background/Floating 文件里。
+      wallpaperParallaxGroups = parseWallpaperParallaxGroups(main.data);
       if (typeof rootLayer?.geometryFlipped === "number") meta.geometryFlipped = rootLayer.geometryFlipped;
     }
   }
-  if (!main && meta.gyroEnabled) {
+  if (!main && meta.gyroEnabled && caType === "wallpaper") {
     layers.push({
       name: "BACKGROUND",
       id: "background",
@@ -144,47 +145,41 @@ export async function loadLegacyProjectJson(
 ): Promise<{ json: ProjectJson; assets: Array<{ filename: string; data: ArrayBuffer }> } | null> {
   const folder = `${meta.name}.ca`;
   const isGyro = !!meta.gyroEnabled;
-  let floatingFiles: Awaited<ReturnType<typeof listFiles>> = [];
-  let backgroundFiles: Awaited<ReturnType<typeof listFiles>> = [];
-  let wallpaperFiles: Awaited<ReturnType<typeof listFiles>> = [];
-  if (isGyro) {
-    wallpaperFiles = await listFiles(projectId, `${folder}/Wallpaper.ca/`);
-    if (wallpaperFiles.length === 0) {
-      const all = await listFiles(projectId);
-      const anyMain = all.find((f) => /\.ca\/Wallpaper\.ca\/main\.caml$/i.test(f.path));
-      if (anyMain) wallpaperFiles = all.filter((f) => f.path.startsWith(`${folder}/Wallpaper.ca/`));
-    }
-  } else {
-    [floatingFiles, backgroundFiles] = await Promise.all([
-      listFiles(projectId, `${folder}/Floating.ca/`),
-      listFiles(projectId, `${folder}/Background.ca/`),
-    ]);
-    if (floatingFiles.length + backgroundFiles.length === 0) {
-      const all = await listFiles(projectId);
-      const anyMain = all.find((f) => /\.ca\/(Floating|Background)\.ca\/main\.caml$/i.test(f.path));
-      if (anyMain) {
-        [floatingFiles, backgroundFiles] = [
-          all.filter((f) => f.path.startsWith(`${folder}/Floating.ca/`)),
-          all.filter((f) => f.path.startsWith(`${folder}/Background.ca/`)),
-        ];
-      }
+  // 三画布文件都列：陀螺仪标记的项目也可能只有分层 Background/Floating 文件
+  //（深景包导入就是这样），只读 Wallpaper.ca 会读成空项目。
+  let [floatingFiles, backgroundFiles, wallpaperFiles] = await Promise.all([
+    listFiles(projectId, `${folder}/Floating.ca/`),
+    listFiles(projectId, `${folder}/Background.ca/`),
+    listFiles(projectId, `${folder}/Wallpaper.ca/`),
+  ]);
+  if (floatingFiles.length + backgroundFiles.length + wallpaperFiles.length === 0) {
+    const all = await listFiles(projectId);
+    const anyMain = all.find((f) => /\.ca\/(Floating|Background|Wallpaper)\.ca\/main\.caml$/i.test(f.path));
+    if (anyMain) {
+      floatingFiles = all.filter((f) => f.path.startsWith(`${folder}/Floating.ca/`));
+      backgroundFiles = all.filter((f) => f.path.startsWith(`${folder}/Background.ca/`));
+      wallpaperFiles = all.filter((f) => f.path.startsWith(`${folder}/Wallpaper.ca/`));
     }
   }
   const total = floatingFiles.length + backgroundFiles.length + wallpaperFiles.length;
   if (total === 0) return null;
 
   const emptyDoc: ProjectJsonDoc = emptyProjectJsonDoc();
+  const hasWallpaperMain = wallpaperFiles.some((f) => f.path === `${folder}/Wallpaper.ca/main.caml`);
   let floatingDoc: ProjectJsonDoc;
   let backgroundDoc: ProjectJsonDoc;
   let wallpaperDoc: ProjectJsonDoc;
-  if (isGyro) {
+  if (isGyro && hasWallpaperMain) {
+    // 单文件陀螺仪老项目：照旧只读 Wallpaper.ca，不碰可能残留的分层文件。
     wallpaperDoc = await readDocFromFiles(wallpaperFiles, folder, "wallpaper", meta);
     floatingDoc = emptyDoc;
     backgroundDoc = emptyDoc;
   } else {
     floatingDoc = await readDocFromFiles(floatingFiles, folder, "floating", meta);
     backgroundDoc = await readDocFromFiles(backgroundFiles, folder, "background", meta);
-    wallpaperDoc = emptyDoc;
+    wallpaperDoc = hasWallpaperMain
+      ? await readDocFromFiles(wallpaperFiles, folder, "wallpaper", meta)
+      : emptyDoc;
   }
   const docs = applyAppearancePrefs(projectId, { background: backgroundDoc, floating: floatingDoc, wallpaper: wallpaperDoc });
 

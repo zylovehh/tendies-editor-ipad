@@ -51,6 +51,21 @@ export const VARIANTS: VariantDef[] = [
   { id: "duoInner", label: "Duo 内屏", width: DUO_INNER_EXPORT_W, height: DUO_INNER_EXPORT_H, suffix: DUO_INNER_SIZE_SUFFIX },
 ];
 
+// 导出包的 .wallpaper 文件夹名：用本次身份的家族名，不带旧布局痕迹。
+// 单文件陀螺仪包若文件夹名带旧痕迹，安装器会判旧格式并弹转换，转换又丢视差；
+// 能动包就是 <编号>.<家族名>-<尺寸>.wallpaper，清单与 userInfo 都指这个名字。
+export function exportWallpaperFolderName(exportNumber: number, exportFamily: string, suffix: string): string {
+  const family = (exportFamily || "Custom").replace(/[^a-z0-9]/gi, "") || "Custom";
+  const safeFamily = /^(wwdc_?2022|wwdc22)$/i.test(family) ? "Custom" : family;
+  return `${exportNumber}.${safeFamily}-${suffix}.wallpaper`;
+}
+
+export function exportCaFolderName(exportNumber: number, exportFamily: string, kind: "Background" | "Floating" | "Foreground", suffix: string): string {
+  const family = (exportFamily || "Custom").replace(/[^a-z0-9]/gi, "") || "Custom";
+  const safeFamily = /^(wwdc_?2022|wwdc22)$/i.test(family) ? "Custom" : family;
+  return `${exportNumber}_${safeFamily}_${kind}-${suffix}.ca`;
+}
+
 export function variantDef(id: VariantId): VariantDef {
   return VARIANTS.find((v) => v.id === id) ?? VARIANTS[0];
 }
@@ -427,6 +442,8 @@ export async function copyTemplateIntoOutput(
   const primary = variants[0];
   for (const [relativePath, file] of Object.entries(templateZip.files)) {
     if (file.dir) continue;
+    // 模板里的 macOS 垃圾不进包：能动包没有 __MACOSX/.DS_Store。
+    if (relativePath.startsWith("__MACOSX/") || relativePath.endsWith(".DS_Store") || relativePath.includes("/._")) continue;
     const raw = await file.async("uint8array");
     // 这条路径带尺寸后缀 → 每套各一份；不带 → 只一份。
     const sized = relativePath.includes(IPHONE_SIZE_SUFFIX);
@@ -437,7 +454,10 @@ export async function copyTemplateIntoOutput(
         .replaceAll(IPHONE_SIZE_SUFFIX, suffix)
         .replaceAll("09E9B685-7456-4856-9C10-47DF26B76C33", exportUuid)
         .replaceAll("99990000-0000-0000-0000-000000000000", exportUuid)
-        .replaceAll(`7400.WWDC_2022-${suffix}.wallpaper`, `${exportNumber}.WWDC_2022-${suffix}.wallpaper`);
+        .replaceAll(`7400.WWDC_2022-${suffix}.wallpaper`, exportWallpaperFolderName(exportNumber, exportFamily, suffix))
+        .replaceAll(`7400.WWDC_2022_Background-${suffix}.ca`, exportCaFolderName(exportNumber, exportFamily, "Background", suffix))
+        .replaceAll(`7400.WWDC_2022_Floating-${suffix}.ca`, exportCaFolderName(exportNumber, exportFamily, "Floating", suffix))
+        .replaceAll(`7400.WWDC_2022_Foreground-${suffix}.ca`, exportCaFolderName(exportNumber, exportFamily, "Foreground", suffix));
       let content: Uint8Array = raw;
       if (outPath.endsWith("/com.apple.posterkit.provider.descriptor.identifier")) {
         content = new TextEncoder().encode(String(exportNumber));
@@ -449,7 +469,7 @@ export async function copyTemplateIntoOutput(
   <key>wallpaperRepresentingIdentifier</key>
   <string>${exportNumber}</string>
   <key>wallpaperRepresentingFileName</key>
-  <string>${exportNumber}.WWDC_2022-${primary.suffix}.wallpaper</string>
+  <string>${exportWallpaperFolderName(exportNumber, exportFamily, primary.suffix)}</string>
   <key>posterEnvironmentOverrides</key>
   <data>e30=</data>
 </dict>
@@ -514,7 +534,7 @@ export async function copyTemplateIntoOutput(
         content = new TextEncoder().encode(gyroPlistXml);
       }
       // 前景是模板留下的空壳，根图层尺寸跟着每套自己的画布走。
-      if (variant && outPath.endsWith(`/7400.WWDC_2022_Foreground-${suffix}.ca/main.caml`)) {
+      if (variant && outPath.endsWith(`/${exportCaFolderName(exportNumber, exportFamily, "Foreground", suffix)}/main.caml`)) {
         const text = new TextDecoder().decode(content)
           .replace('bounds="0 0 390 844"', `bounds="0 0 ${Math.round(variant.width)} ${Math.round(variant.height)}"`)
           .replace('position="195 422"', `position="${Math.round(variant.width / 2)} ${Math.round(variant.height / 2)}"`);

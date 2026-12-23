@@ -16,9 +16,10 @@ import {
   deleteInTree,
   containsId,
   insertIntoSelected,
+  insertIntoNamedGroup,
   getNextLayerName,
 } from "@/lib/editor/layer-utils";
-import { sanitizeFilename, dataURLToBlob, normalize, uploadSharedAssets, collectReferencedAssets, type CAView, convertSvgToPngIfNeeded } from "@/lib/editor/file-utils";
+import { sanitizeFilename, uniqueAssetFilename, dataURLToBlob, normalize, uploadSharedAssets, collectReferencedAssets, type CAView, convertSvgToPngIfNeeded } from "@/lib/editor/file-utils";
 import { extractVideoFrames, extractGifFrames, MAX_LOOP_FRAMES } from "@/lib/video-frames";
 import { buildSyncVideoChildren, syncVideoFrameZValues, DEFAULT_SYNC_STATE_FRAME_MODE } from "@/lib/video-sync";
 import { CAEmitterCell } from "./emitter/emitter";
@@ -29,6 +30,9 @@ import { VARIANTS, type VariantId, buildScaledExportDoc } from "@/lib/dual-size-
 import { computeAbsoluteLTFor, getParentAbsContextFor, cssToPosition } from "./canvas-preview/utils/coordinates";
 import { applyInstantFade, INSTANT_FADE_STATE_OPACITY, instantFadeTimelineOverrides, instantFadeTransitionsFor } from "@/lib/ca/instantFade";
 import { bloomTransitionsFor } from "@/lib/bloom";
+import { applyEffectProgress, effectOverridesFor, effectProgressDuration, effectProgressOn, effectProgressTransitionsFor } from "@/lib/effects/progress";
+import { findTimelineHolder, hasJumpAnimation, jumpDragSettings, jumpSettingsOf, planJumpChange, type JumpSettings } from "@/lib/jump";
+import { idleStateOf, idleWrapperIdFor, isIdleWrapper, planIdleChange } from "@/lib/idle";
 
 type CADoc = {
   layers: AnyLayer[];
@@ -69,7 +73,7 @@ export type EditorContextValue = {
   cleanupAssets: () => Promise<void>;
   addTextLayer: () => void;
   addImageLayer: (src?: string) => void;
-  addImageLayerFromFile: (file: File, explicitCa?: 'background' | 'floating' | 'wallpaper') => Promise<void>;
+  addImageLayerFromFile: (file: File, explicitCa?: 'background' | 'floating' | 'wallpaper', targetGroup?: 'BACKGROUND' | 'FLOATING') => Promise<void>;
   addImageLayerFromBlob: (blob: Blob, filename?: string) => Promise<void>;
   replaceImageForLayer: (layerId: string, file: File) => Promise<void>;
   addEmitterCellImage: (layerId: string, file: File) => Promise<void>;
@@ -87,20 +91,40 @@ export type EditorContextValue = {
   // 效果是方案制的（lib/morph/schemes/，默认切块版 'tiles'）；跑完切到浮动画布，
   // 浮动文档换成变形结构（背景不动，用户自己后期加）。
   runMorph: (layerIds?: [string, string], effectId?: string) => Promise<void>;
+
+
   // 静止浮动（动画页里编辑，变形之后也能改）：给选中图层加/改/删上下或左右循环动。
-  // 人物变形时间轴自动包一层外壳挂浮动动画（时间轴 speed=0，上滑 scrub 不受影响）。
-  setLayerIdleMotion: (layerId: string, motion: "none" | "vertical" | "horizontal", amplitude?: number, durationSeconds?: number, lockedFloat?: boolean, homeFloat?: boolean) => void;
+  // 统一包一层外壳挂浮动动画（lib/idle.ts），图层本身的位置/跳跃/时间轴不动。
+  // transient=true 时不记历史（滑杆拖动中间值）。
+  setLayerIdleMotion: (layerId: string, motion: "none" | "vertical" | "horizontal", amplitude?: number, durationSeconds?: number, lockedFloat?: boolean, homeFloat?: boolean, opts?: { transient?: boolean }) => void;
+  // 跳跃动画（图层面板顶栏按钮）：选个图层点一下加上，跟上滑进度
+  // 蹲蓄力、蹦、落地回弹；已经有跳跃的再点一次去掉。
+  toggleJumpAnimation: () => void;
+  // 改跳跃参数（检查器动画页滑杆）：没跳跃就按参数加上，有就按新参数
+  // 重生成关键帧。transient=true 时不记历史（滑杆拖动中间值），
+  // 拖动第一下记一次，撤销能回到拖之前。
+  setJumpSettings: (patch: Partial<JumpSettings>, opts?: { transient?: boolean }) => void;
+  // 手动拖跳跃图层：锁屏/休眠拖定起点（落点绝对位置不动），解锁拖定
+  // 落点（起点不动）。dx/dy 是模型坐标拖动量。处理了返回 true，
+  // 没跳跃/基础状态返回 false，调用方走普通拖动（整跳一起挪）。
+  dragJumpLayer: (id: string, dx: number, dy: number) => boolean;
   // 变形时间（动画页里编辑，变形之后也能改）：解锁/回锁总时长改切换动画，
   // 解体结束/合体结束按比例缩放 A/B 块的 scrub 窗口（时间轴总长固定 2 秒）。
   setMorphTiming: (opts: { unlockSeconds?: number; relockSeconds?: number; dissolveEndSeconds?: number; assembleEndSeconds?: number }) => void;
   morphRunning: boolean;
   morphStatus: string | null;
+  // 一键深景：选一张图片图层点深景，按远近切层挂陀螺仪；滑杆重生成走同一入口带参数。
+  runDepthScene: (settings?: any) => Promise<void>;
+  // 涂抹指定深景区域：拿原图给涂抹页显示（生成后才有），应用走 runDepthScene 带 depthMask。
+  loadDepthMaskSource: () => Promise<{ url: string; mask?: any } | null>;
+  depthRunning: boolean;
+  depthStatus: string | null;
   // 特效：检查器里加到浮动画布上（比如雨滴），方案制（lib/effects/schemes/，默认雨滴 'rain'）。
   // 锁屏/桌面开关各管一个态：锁屏 -> Locked/Sleep，桌面 -> Unlock；默认两个都开。
   // 两个开关都关 = 特效拿掉，和主开关关掉一样。
-  applyEffect: (effectId: string, opts?: { locked?: boolean; home?: boolean }) => Promise<void>;
+  applyEffect: (effectId: string, opts?: { locked?: boolean; home?: boolean; progress?: boolean }) => Promise<void>;
   removeEffect: (effectId: string) => void;
-  setEffectStates: (effectId: string, opts: { locked: boolean; home: boolean }) => void;
+  setEffectStates: (effectId: string, opts: { locked: boolean; home: boolean; progress?: boolean }) => void;
   effectRunning: boolean;
   effectStatus: string | null;
   addEmitterLayer: () => void;
@@ -423,7 +447,18 @@ export function EditorProvider({
     setDoc((prev) => {
       if (!prev) return prev;
       const key = prev.activeCA;
-      const nextDocs = { ...prev.docs, [key]: { ...prev.docs[key], selectedId: id } };
+      // 静止浮动外壳铺满父层，画布上点哪都容易点中它；选中外壳再拖动/
+      // 缩放，几何就写进外壳覆盖，装机和人物自己的叠着算两次、位置
+      // 大小全偏（2026-12-23 巨人包实证）。点外壳等于点它包的那层，
+      // 几何永远只写人物层，外壳只带浮动动画和 speed 开关。
+      let nextId = id;
+      if (id) {
+        const layer: any = findById(prev.docs[key].layers, id);
+        if (layer && isIdleWrapper(layer)) {
+          nextId = layer.idleRootFor || layer.children?.[0]?.id || id;
+        }
+      }
+      const nextDocs = { ...prev.docs, [key]: { ...prev.docs[key], selectedId: nextId } };
       return { ...prev, docs: nextDocs } as ProjectDocument;
     });
   }, []);
@@ -610,7 +645,7 @@ export function EditorProvider({
     }
 
     const { file: fileToUpload, filename: convertedName } = await convertSvgToPngIfNeeded(candidateFile);
-    const safe = sanitizeFilename(convertedName);
+    const safe = uniqueAssetFilename(sanitizeFilename(convertedName));
 
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
@@ -656,7 +691,12 @@ export function EditorProvider({
       let w = imgW;
       let h = imgH;
 
-      if (w > canvasW || h > canvasH) {
+      if (targetGroup) {
+        // 背景/浮动图铺满画布（cover 裁切），不能 contain 留透明边。
+        const scale = Math.max(canvasW / imgW, canvasH / imgH);
+        w = imgW * scale;
+        h = imgH * scale;
+      } else if (w > canvasW || h > canvasH) {
         const scaleW = canvasW / imgW;
         const scaleH = canvasH / imgH;
         const scale = Math.min(scaleW, scaleH);
@@ -691,7 +731,7 @@ export function EditorProvider({
     }
     // Eagerly write asset to storage
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
     } catch { }
@@ -723,7 +763,7 @@ export function EditorProvider({
     }
 
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
 
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
@@ -766,7 +806,7 @@ export function EditorProvider({
     }
 
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
 
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
@@ -861,7 +901,7 @@ export function EditorProvider({
     });
   }, [addBase]);
 
-  const addImageLayerFromFile = useCallback(async (file: File, explicitCa?: 'background' | 'floating' | 'wallpaper') => {
+  const addImageLayerFromFile = useCallback(async (file: File, explicitCa?: 'background' | 'floating' | 'wallpaper', targetGroup?: 'BACKGROUND' | 'FLOATING') => {
     if (/image\/gif/i.test(file.type || '') || /\.gif$/i.test(file.name || '')) {
       throw new Error('GIFs must be imported via Video Layer');
     }
@@ -882,7 +922,7 @@ export function EditorProvider({
       img.src = dataURL;
     });
     // Eagerly write asset to storage
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
 
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
@@ -915,14 +955,20 @@ export function EditorProvider({
       let w = imgW;
       let h = imgH;
 
-      if (w > canvasW || h > canvasH) {
+      if (targetGroup) {
+        // 背景/浮动图铺满画布（cover 裁切），不能 contain 留透明边。
+        const scale = Math.max(canvasW / imgW, canvasH / imgH);
+        w = imgW * scale;
+        h = imgH * scale;
+      } else if (w > canvasW || h > canvasH) {
         const scaleW = canvasW / imgW;
         const scaleH = canvasH / imgH;
         const scale = Math.min(scaleW, scaleH);
         w = imgW * scale;
         h = imgH * scale;
       }
-      const parentLayer = findById(cur.layers, cur.selectedId)
+      const groupLayer = targetGroup ? cur.layers.find((l: any) => l.name === targetGroup) : undefined;
+      const parentLayer = groupLayer || findById(cur.layers, cur.selectedId)
       const x = (parentLayer?.size.w || canvasW) / 2;
       const y = (parentLayer?.size.h || canvasH) / 2;
 
@@ -936,7 +982,19 @@ export function EditorProvider({
       };
 
       const selId = cur.selectedId || null;
-      const nextLayers = insertIntoSelected(cur.layers, selId, layer);
+      // 背景图插到 BACKGROUND 最底下，不盖住深景远/中层；浮动图追加到 FLOATING 最上盖时钟。
+      const nextLayers = targetGroup === 'BACKGROUND'
+        ? cur.layers.map((l: any) => {
+            if (l.name !== 'BACKGROUND') return l;
+            const kids = [...(l.children || [])];
+            // 深景远景是不透明整图，背景图插它底下会被盖没；插到远景上面、中/近景下面当新背景。
+            const farIdx = kids.findIndex((c: any) => c.depthSettings);
+            kids.splice(farIdx >= 0 ? farIdx + 1 : 0, 0, layer);
+            return { ...l, children: kids };
+          })
+        : targetGroup
+          ? insertIntoNamedGroup(cur.layers, targetGroup, layer, false)
+          : insertIntoSelected(cur.layers, selId, layer);
       const next = { ...cur, layers: nextLayers, selectedId: layer.id };
       return { ...prev, docs: { ...prev.docs, [key]: next } } as ProjectDocument;
     });
@@ -1376,6 +1434,9 @@ export function EditorProvider({
   const [morphRunning, setMorphRunning] = useState(false);
   const [morphStatus, setMorphStatus] = useState<string | null>(null);
   const morphRunningRef = useRef(false);
+  const [depthRunning, setDepthRunning] = useState(false);
+  const [depthStatus, setDepthStatus] = useState<string | null>(null);
+  const depthRunningRef = useRef(false);
 
   const runMorph = useCallback(async (layerIds?: [string, string], effectId?: string) => {
     if (morphRunningRef.current) return;
@@ -1482,10 +1543,167 @@ export function EditorProvider({
     }
   }, [doc, projectId, pushHistory]);
 
+  // 一键深景：选中图片图层（或已生成的深景层）点深景/拖滑杆重生成。
+  // 非陀螺仪项目自动转陀螺仪：浮动层进 FLOATING、背景层进 BACKGROUND。
+  const runDepthScene = useCallback(async (settingsPatch?: any) => {
+    if (depthRunningRef.current) return;
+    if (!doc) { toast({ title: "项目还没加载好", description: "等项目打开再点深景。" }); return; }
+    const findDeep = (layers: AnyLayer[]): AnyLayer | undefined => {
+      for (const l of layers) {
+        if ((l as any).depthSettings) return l;
+        const f = l.children ? findDeep(l.children) : undefined;
+        if (f) return f;
+      }
+      return undefined;
+    };
+    const curKey = doc.activeCA;
+    const cur = doc.docs[curKey];
+    const selected = cur.selectedId ? findById(cur.layers, cur.selectedId) : undefined;
+    const existing = findDeep(doc.docs.wallpaper?.layers || []) || findDeep(cur.layers);
+    const isRegen = !!(selected as any)?.depthSettings || (!selected && !!existing) || !!settingsPatch;
+    const sourceFilename = String(
+      (selected as any)?.depthSource ||
+      (isRegen ? (existing as any)?.depthSource : "") ||
+      (selected?.type === "image" ? String((selected as any).src || "").split("/").pop() : "")
+    );
+    if (!sourceFilename) {
+      if ((existing as any)?.depthRecovered) {
+        toast({ title: "旧包没带原图", description: "深景参数已按视差表反推恢复，但包里没有原图，重新生成前先选一张原图图层点深景。" });
+      } else {
+        toast({ title: "先选一张图片", description: "选中一张图片图层，再点深景按远近切层。" });
+      }
+      return;
+    }
+    const settings = { ...((existing as any)?.depthSettings || {}), ...(settingsPatch || {}) };
+    depthRunningRef.current = true;
+    setDepthRunning(true);
+    setDepthStatus("正在准备深景…");
+    try {
+      const buf = await nsLoadBytesIfExists(projectId, `assets/${sourceFilename}`);
+      if (!buf) throw new Error("原图文件找不到了，重新导入一次再试");
+      let depthBlob: Blob | null = null;
+      const depthMapName = (existing as any)?.depthMap;
+      if (isRegen && depthMapName) {
+        const db = await nsLoadBytesIfExists(projectId, `assets/${depthMapName}`);
+        if (db) depthBlob = new Blob([db]);
+      }
+      const { buildDepthPlan } = await import("@/lib/depth-scene");
+      const plan = await buildDepthPlan({
+        blob: new Blob([buf]),
+        canvasW: doc.meta.width || 390,
+        canvasH: doc.meta.height || 844,
+        settings,
+        sourceFilename,
+        depthBlob,
+        onStatus: setDepthStatus,
+      });
+      setDepthStatus("正在存深景图层…");
+      for (const a of plan.assets) {
+        await nsSave(projectId, `assets/${a.filename}`, a.data);
+      }
+      if (!doc.meta.gyroEnabled) {
+        try {
+          const { getProject, updateProject } = await import("@/lib/storage");
+          const proj = await getProject(projectId);
+          if (proj) await updateProject({ ...proj, gyroEnabled: true });
+        } catch { /* 项目记录更新失败不挡本次生成 */ }
+      }
+      setDoc((prev) => {
+        if (!prev) return prev;
+        pushHistory(prev);
+        const W = prev.meta.width || 390, H = prev.meta.height || 844;
+        const stripDepth = (layers: AnyLayer[]): AnyLayer[] =>
+          layers.filter((l) => !(l as any).depthSettings).map((l) =>
+            l.children ? { ...l, children: stripDepth(l.children) } : l);
+        let bgChildren: AnyLayer[] = [];
+        let flChildren: AnyLayer[] = [];
+        const wp = prev.docs.wallpaper;
+        const wpBg = wp?.layers?.find((l) => l.name === "BACKGROUND");
+        const wpFl = wp?.layers?.find((l) => l.name === "FLOATING");
+        if (prev.meta.gyroEnabled && wpBg && wpFl) {
+          bgChildren = stripDepth(wpBg.children || []);
+          flChildren = stripDepth(wpFl.children || []);
+        } else {
+          bgChildren = stripDepth(prev.docs.background?.layers || []);
+          flChildren = stripDepth(prev.docs.floating?.layers || []);
+          // 原图层被深景层替代，拿掉（嵌套也删）
+          if (selected && !(selected as any).depthSettings) {
+            flChildren = removeFromTree(flChildren, selected.id).layers;
+            bgChildren = removeFromTree(bgChildren, selected.id).layers;
+          }
+        }
+        if (prev.meta.gyroEnabled && selected && !(selected as any).depthSettings) {
+          flChildren = removeFromTree(flChildren, selected.id).layers;
+          bgChildren = removeFromTree(bgChildren, selected.id).layers;
+        }
+        // 图层从 background/floating 搬进 wallpaper 两组，它们的三态
+        // 覆盖也要跟着搬（wallpaper 已有的优先）。以前只搬图层不搬
+        // 覆盖，生成后预览按模型值画、导出又把旧文档覆盖合并回来，
+        // 预览和装机位置大小对不上（2026-12-23 巨人包实证）。
+        const mergedOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
+        for (const src of [prev.docs.background?.stateOverrides, prev.docs.floating?.stateOverrides, wp?.stateOverrides]) {
+          for (const [state, list] of Object.entries(src || {})) {
+            const map = new Map((mergedOverrides[state] || []).map((o) => [`${o.targetId}\n${o.keyPath}`, o]));
+            for (const o of list as any[]) map.set(`${o.targetId}\n${o.keyPath}`, o);
+            mergedOverrides[state] = [...map.values()];
+          }
+        }
+        const nextWallpaper: CADoc = {
+          ...(wp || prev.docs.floating),
+          stateOverrides: mergedOverrides,
+          layers: [
+            { name: "BACKGROUND", id: "background", type: "basic", position: { x: W / 2, y: H / 2 }, size: { w: W, h: H }, children: [...bgChildren, ...plan.backgroundLayers] } as AnyLayer,
+            { name: "FLOATING", id: "floating", type: "basic", position: { x: W / 2, y: H / 2 }, size: { w: W, h: H }, children: [...flChildren, ...plan.floatingLayers] } as AnyLayer,
+          ],
+          selectedId: plan.floatingLayers[0]?.id || plan.backgroundLayers[0]?.id || null,
+          wallpaperParallaxGroups: [
+            ...((wp?.wallpaperParallaxGroups || []).filter((d: any) => !/^Transform Layer \d+$/.test(d.layerName || ""))),
+            ...plan.dicts,
+          ],
+        } as CADoc;
+        return {
+          ...prev,
+          meta: { ...prev.meta, gyroEnabled: true },
+          activeCA: "wallpaper",
+          docs: { ...prev.docs, wallpaper: nextWallpaper },
+        } as ProjectDocument;
+      });
+      toast({ title: "深景生成好了", description: "倾斜手机看纵深；检查器里能调层数和幅度，幅度大了会层级分离。" });
+    } catch (e) {
+      console.error("[depth] 深景失败", e);
+      toast({ title: "深景没成", description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      depthRunningRef.current = false;
+      setDepthRunning(false);
+      setDepthStatus(null);
+    }
+  }, [doc, projectId, pushHistory]);
+
+
   // 静止浮动（动画页里编辑，变形之后也能改）：不上滑时上下/左右循环动。
-  // 普通图层直接挂一条循环位置动画（idleMotion 标记，动画页认它）；
-  // 人物变形时间轴 speed=0，自己的动画会被冻住，所以包一层外壳
-  // morphIdleRoot 挂浮动动画，上滑 scrub 照常。关掉浮动就拆掉外壳。
+  // 统一走外壳（lib/idle.ts planIdleChange）：浮动动画挂铺满父层的外壳上，
+  // 图层位置/跳跃关键帧/时间轴 speed 一条不动。以前普通图层直接挂
+  // position 循环动画，碰上跳跃就互相盖、被拽回固定位置，碰上时间轴
+  // 定格就不动、speed 开关还把时间轴解冻。旧项目直接挂的那条，
+  // 编辑时自动换成外壳。
+const loadDepthMaskSource = useCallback(async () => {
+    if (!doc) return null;
+    const findDeep = (layers: AnyLayer[]): AnyLayer | undefined => {
+      for (const l of layers) {
+        if ((l as any).depthSettings) return l;
+        const f = l.children ? findDeep(l.children) : undefined;
+        if (f) return f;
+      }
+      return undefined;
+    };
+    const existing = findDeep(doc.docs.wallpaper?.layers || []) || findDeep(doc.docs[doc.activeCA]?.layers || []);
+    const src = (existing as any)?.depthSource;
+    if (!src) return null;
+    const buf = await nsLoadBytesIfExists(projectId, `assets/${src}`);
+    if (!buf) return null;
+    return { url: URL.createObjectURL(new Blob([buf])), mask: (existing as any)?.depthSettings?.depthMask };
+  }, [doc, projectId]);
+
   const setLayerIdleMotion = useCallback((
     layerId: string,
     motion: "none" | "vertical" | "horizontal",
@@ -1493,104 +1711,232 @@ export function EditorProvider({
     durationSeconds = 3.2,
     lockedFloat = true,
     homeFloat = true,
+    opts?: { transient?: boolean },
   ) => {
     setDoc((prev) => {
       if (!prev) return prev;
       const key = prev.activeCA;
       const cur = prev.docs[key];
-      const canvasW = prev.meta.width || 390;
-      const canvasH = prev.meta.height || 844;
-      const makeIdleAnim = (centerX: number, centerY: number) => ({
-        enabled: true,
-        keyPath: motion === "vertical" ? "position.y" : "position.x",
-        values: motion === "vertical"
-          ? [centerY, centerY + amplitude, centerY, centerY - amplitude, centerY]
-          : [centerX, centerX + amplitude, centerX, centerX - amplitude, centerX],
-        keyTimes: [0, 0.25, 0.5, 0.75, 1],
+      const plan = planIdleChange({
+        layers: cur.layers,
+        stateOverrides: cur.stateOverrides,
+        selectedId: layerId,
+        motion,
+        amplitude,
         durationSeconds,
-        fillMode: "both",
-        infinite: 1 as const,
-        speed: 1,
-        calculationMode: "linear" as const,
-        beginTimeSeconds: 0,
-        idleMotion: true,
+        lockedFloat,
+        homeFloat,
+        canvasWidth: prev.meta.width || 390,
+        canvasHeight: prev.meta.height || 844,
       });
-      const replaceInTree = (layers: AnyLayer[], id: string, replacement: AnyLayer | null): AnyLayer[] =>
-        layers.flatMap((l) => {
-          if (l.id === id) return replacement ? [replacement] : [];
-          if (l.children?.length) return [{ ...l, children: replaceInTree(l.children, id, replacement) } as AnyLayer];
-          return [l];
-        });
-      const isMorph = layerId === "morphTimeline" || layerId === "morphIdleRoot";
-      let nextLayers = cur.layers;
-      if (isMorph) {
-        const wrapper = findById(cur.layers, "morphIdleRoot");
-        const timeline = findById(cur.layers, "morphTimeline");
-        if (!timeline) return prev;
-        if (motion === "none") {
-          nextLayers = wrapper ? replaceInTree(cur.layers, "morphIdleRoot", timeline) : cur.layers;
-        } else if (wrapper) {
-          const nextWrapper = {
-            ...wrapper,
-            name: motion === "vertical" ? "静止浮动（上下）" : "静止浮动（左右）",
-            animations: [makeIdleAnim(canvasW / 2, canvasH / 2)],
-          } as unknown as AnyLayer;
-          nextLayers = replaceInTree(cur.layers, "morphIdleRoot", nextWrapper);
-        } else {
-          const idleRoot = {
-            id: "morphIdleRoot",
-            name: motion === "vertical" ? "静止浮动（上下）" : "静止浮动（左右）",
-            type: "basic",
-            position: { x: canvasW / 2, y: canvasH / 2 },
-            zPosition: 0,
-            size: { w: canvasW, h: canvasH },
-            rotation: 0,
-            rotationX: 0,
-            rotationY: 0,
-            cornerRadius: 0,
-            opacity: 1,
-            visible: true,
-            speed: 1,
-            geometryFlipped: 0,
-            animations: [makeIdleAnim(canvasW / 2, canvasH / 2)],
-            children: [timeline],
-          } as unknown as AnyLayer;
-          nextLayers = replaceInTree(cur.layers, "morphTimeline", idleRoot);
-        }
-      } else {
-        const layer = findById(cur.layers, layerId);
-        if (!layer) return prev;
-        const kept = (layer.animations || []).filter((a) => !(a as any).idleMotion);
-        const animations = motion === "none"
-          ? kept
-          : [...kept, makeIdleAnim(layer.position?.x ?? canvasW / 2, layer.position?.y ?? canvasH / 2)];
-        nextLayers = updateInTree(cur.layers, layerId, { animations } as Partial<AnyLayer>);
-      }
-      // 锁屏/桌面单独开关，休眠固定不动：三态 speed 覆盖（1=飘，0=停）。
-      const speedTargetId = isMorph ? "morphIdleRoot" : layerId;
-      const nextOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
-      for (const [state, list] of Object.entries(cur.stateOverrides || {})) {
-        nextOverrides[state] = list.filter(
-          (o) => !(o.targetId === speedTargetId && o.keyPath === "speed"));
-      }
-      if (motion !== "none") {
-        const speeds: Record<string, number> = {
-          Locked: lockedFloat ? 1 : 0,
-          Unlock: homeFloat ? 1 : 0,
-          Sleep: 0,
-        };
-        for (const [state, value] of Object.entries(speeds)) {
-          nextOverrides[state] = [
-            ...(nextOverrides[state] || []),
-            { targetId: speedTargetId, keyPath: "speed", value },
-          ];
-        }
-      }
-      pushHistory(prev);
-      const nextCur = { ...cur, layers: nextLayers, stateOverrides: nextOverrides } as CADoc;
+      if (!plan) return prev;
+      if (!opts?.transient) pushHistory(prev);
+      const nextCur = { ...cur, layers: plan.layers, stateOverrides: plan.stateOverrides } as CADoc;
       return { ...prev, docs: { ...prev.docs, [key]: nextCur } } as ProjectDocument;
     });
   }, [pushHistory]);
+
+  // 跳跃动画：选个图层点一下加上，再点一次去掉；参数在检查器动画页调
+  // （跳高/方向/落点/压扁回弹/旋转/空中透明度/时长/跟进度或循环）。
+  // 变更怎么算在 lib/jump.ts planJumpChange，这里只管选中层和落文档。
+  const applyJump = useCallback((
+    settings: JumpSettings | null,
+    opts?: { transient?: boolean },
+  ): { ok: boolean; error?: string; layerName?: string } => {
+    if (!doc) return { ok: false };
+    const key = doc.activeCA;
+    const cur = doc.docs[key];
+    const layer = cur.selectedId ? findById(cur.layers, cur.selectedId) : undefined;
+    if (!layer || layer.name === "FLOATING" || layer.name === "BACKGROUND") {
+      return { ok: false, error: "先选个图层" };
+    }
+    const pathTo = (layers: AnyLayer[], id: string): AnyLayer[] | null => {
+      for (const l of layers) {
+        if (l.id === id) return [l];
+        if (l.children?.length) {
+          const sub = pathTo(l.children, id);
+          if (sub) return [l, ...sub];
+        }
+      }
+      return null;
+    };
+    const path = pathTo(cur.layers, layer.id) ?? [layer];
+    const plan = planJumpChange({
+      layer,
+      ancestorTimeline: findTimelineHolder(path),
+      stateOverrides: cur.stateOverrides,
+      stateTransitions: cur.stateTransitions,
+      settings,
+      geometryFlipped: (doc.meta.geometryFlipped ?? 0) as 0 | 1,
+      // 首次加跳跃时采用当前状态里摆好的位置当起点，不然图层弹回
+      // 固定位置（摆好的位置在状态覆盖里，不在图层基础位置里）。
+      activeState: cur.activeState,
+    });
+    if (plan.error) return { ok: false, error: plan.error, layerName: layer.name };
+    // 旧版浮动直接挂在图层上时，加跳跃会跟它同写 position.y 互相盖。
+    // 先把浮动换成外壳（设置原样保留），跳跃再加到外壳里面的图层上，
+    // 两个能共存。跳跃 patch 里的动画把旧浮动那条去掉（外壳上有了）。
+    const idle = settings ? idleStateOf(cur.layers, layer.id, cur.stateOverrides) : null;
+    const idlePlan = idle?.legacyDirect && idle.motion !== "none"
+      ? planIdleChange({
+          layers: cur.layers,
+          stateOverrides: cur.stateOverrides,
+          selectedId: layer.id,
+          motion: idle.motion,
+          amplitude: idle.amplitude,
+          durationSeconds: idle.duration,
+          lockedFloat: idle.lockedFloat,
+          homeFloat: idle.homeFloat,
+          canvasWidth: doc.meta.width || 390,
+          canvasHeight: doc.meta.height || 844,
+        })
+      : null;
+    const patch = idlePlan && Array.isArray((plan.patch as any).animations)
+      ? { ...plan.patch, animations: ((plan.patch as any).animations as any[]).filter((a) => !a.idleMotion) }
+      : plan.patch;
+    setDoc((prev) => {
+      if (!prev) return prev;
+      const prevCur = prev.docs[key];
+      if (!findById(prevCur.layers, layer.id)) return prev;
+      if (!opts?.transient) pushHistory(prev);
+      const baseLayers = idlePlan ? idlePlan.layers : prevCur.layers;
+      const nextLayers = updateInTree(baseLayers, layer.id, patch as Partial<AnyLayer>);
+      // 覆盖合并：外壳 speed 保留，跳跃的 timeOffset 以 plan 为准
+      // （去掉跳跃时 plan 里已经清掉，不能被外壳那份带回来）。
+      let nextOverrides = plan.stateOverrides;
+      if (idlePlan) {
+        const merged: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
+        for (const [state, list] of Object.entries(idlePlan.stateOverrides)) {
+          merged[state] = list.filter((o) => !(o.targetId === layer.id && o.keyPath === "timeOffset"));
+        }
+        for (const [state, list] of Object.entries(plan.stateOverrides || {})) {
+          const curList = [...(merged[state] || [])];
+          for (const o of list) {
+            const idx = curList.findIndex((x) => x.targetId === o.targetId && x.keyPath === o.keyPath);
+            if (idx >= 0) curList[idx] = o;
+            else curList.push(o);
+          }
+          merged[state] = curList;
+        }
+        nextOverrides = merged;
+      }
+      const nextCur = {
+        ...prevCur,
+        layers: nextLayers,
+        stateOverrides: nextOverrides,
+        stateTransitions: plan.stateTransitions,
+      } as CADoc;
+      return { ...prev, docs: { ...prev.docs, [key]: nextCur } } as ProjectDocument;
+    });
+    return { ok: true, layerName: layer.name };
+  }, [doc, pushHistory]);
+
+  const toggleJumpAnimation = useCallback(() => {
+    if (!doc) return;
+    const cur = doc.docs[doc.activeCA];
+    const layer = cur.selectedId ? findById(cur.layers, cur.selectedId) : undefined;
+    if (!layer || layer.name === "FLOATING" || layer.name === "BACKGROUND") {
+      toast({ title: "先选个图层", description: "在图层面板里点选一张图，再点跳跃动画。" });
+      return;
+    }
+    const removing = hasJumpAnimation(layer);
+    const r = applyJump(removing ? null : jumpSettingsOf(layer));
+    if (!r.ok) {
+      toast({ title: "跳跃动画没加上", description: r.error });
+      return;
+    }
+    toast(removing
+      ? { title: "跳跃动画去掉了", description: `「${layer.name}」恢复原样。` }
+      : { title: "跳跃动画加上了", description: `「${layer.name}」上滑时蹲蓄力、蹦起来、落地回弹。锁屏拖图层定起点，切解锁拖图层定落点；检查器动画页能调跳高、压扁这些。再点一次去掉。` });
+  }, [doc, applyJump]);
+
+  const setJumpSettings = useCallback((
+    patch: Partial<JumpSettings>,
+    opts?: { transient?: boolean },
+  ) => {
+    if (!doc) return;
+    const cur = doc.docs[doc.activeCA];
+    const layer = cur.selectedId ? findById(cur.layers, cur.selectedId) : undefined;
+    if (!layer || layer.name === "FLOATING" || layer.name === "BACKGROUND") return;
+    const next: JumpSettings = { ...jumpSettingsOf(layer), ...patch };
+    // 改方向顺手把落点左右摆到对应位置，之后滑杆还能细调。
+    if (patch.direction && patch.landX === undefined) {
+      next.landX = patch.direction === "left" ? -70 : patch.direction === "right" ? 70 : 0;
+    }
+    const r = applyJump(next, opts);
+    if (!r.ok && r.error && !opts?.transient) {
+      toast({ title: "这样切不了", description: r.error });
+    }
+  }, [doc, applyJump]);
+
+  // 手动拖跳跃图层定起点/落点：锁屏/休眠态拖的是起点，解锁态拖的是
+  // 落点。起点就是图层基础位置，落点是基础位置 + 落点偏移，所以拖
+  // 起点时基础位置跟着走、落点偏移反着改（落点绝对位置不动）；拖
+  // 落点时基础位置不动、只改落点偏移。关键帧按新起点/落点重生成。
+  // 这层在各状态的 position 覆盖清掉：位置由基础位置 + 跳跃关键帧
+  // 决定，旧覆盖留着会跟动画打架（预览松手弹回老地方）。
+  const dragJumpLayer = useCallback((id: string, dx: number, dy: number): boolean => {
+    if (!doc) return false;
+    const key = doc.activeCA;
+    const cur = doc.docs[key];
+    const state = cur.activeState || "";
+    const target = state.startsWith("Unlock")
+      ? "landing"
+      : state.startsWith("Locked") || state.startsWith("Sleep")
+        ? "start"
+        : null;
+    if (!target) return false;
+    const layer = findById(cur.layers, id);
+    if (!layer || !hasJumpAnimation(layer)) return false;
+    const geometryFlipped = (doc.meta.geometryFlipped ?? 0) as 0 | 1;
+    const settings = jumpDragSettings(jumpSettingsOf(layer), dx, dy, target, geometryFlipped);
+    const movedLayer = target === "start"
+      ? { ...layer, position: { x: (layer.position?.x ?? 0) + dx, y: (layer.position?.y ?? 0) + dy } }
+      : layer;
+    const pathTo = (layers: AnyLayer[], targetId: string): AnyLayer[] | null => {
+      for (const l of layers) {
+        if (l.id === targetId) return [l];
+        if (l.children?.length) {
+          const sub = pathTo(l.children, targetId);
+          if (sub) return [l, ...sub];
+        }
+      }
+      return null;
+    };
+    const path = pathTo(cur.layers, id) ?? [layer];
+    const plan = planJumpChange({
+      layer: movedLayer,
+      ancestorTimeline: findTimelineHolder(path),
+      stateOverrides: cur.stateOverrides,
+      stateTransitions: cur.stateTransitions,
+      settings,
+      geometryFlipped,
+    });
+    if (plan.error) return false;
+    const nextOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
+    for (const [stateName, list] of Object.entries(plan.stateOverrides || {})) {
+      nextOverrides[stateName] = list.filter(
+        (o) => !(o.targetId === id && (o.keyPath === "position.x" || o.keyPath === "position.y")),
+      );
+    }
+    setDoc((prev) => {
+      if (!prev) return prev;
+      const prevCur = prev.docs[key];
+      if (!findById(prevCur.layers, id)) return prev;
+      pushHistory(prev);
+      const patch = target === "start"
+        ? { ...plan.patch, position: movedLayer.position }
+        : plan.patch;
+      const nextCur = {
+        ...prevCur,
+        layers: updateInTree(prevCur.layers, id, patch as Partial<AnyLayer>),
+        stateOverrides: nextOverrides,
+        stateTransitions: plan.stateTransitions,
+      } as CADoc;
+      return { ...prev, docs: { ...prev.docs, [key]: nextCur } } as ProjectDocument;
+    });
+    return true;
+  }, [doc, pushHistory]);
 
   // 变形时间：变形生成之后在动画页里改。解锁/回锁总时长是切换里刷
   // timeOffset 的动画时长；解体结束/合体结束是 A/B 块 scrub 窗口的末端，
@@ -1720,24 +2066,48 @@ export function EditorProvider({
   const [effectStatus, setEffectStatus] = useState<string | null>(null);
   const effectRunningRef = useRef(false);
 
-  // 特效态覆盖：只写根图层 opacity（Locked/Sleep 跟锁屏开关，Unlock 跟桌面开关）。
-  const effectOverridesFor = (
-    rootId: string,
-    locked: boolean,
-    home: boolean,
-  ): Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> => ({
-    Locked: [{ targetId: rootId, keyPath: "opacity", value: locked ? 1 : 0 }],
-    Unlock: [{ targetId: rootId, keyPath: "opacity", value: home ? 1 : 0 }],
-    Sleep: [{ targetId: rootId, keyPath: "opacity", value: locked ? 1 : 0 }],
-  });
+  // 特效态覆盖在 lib/effects/progress.ts：opacity 管锁屏/桌面开关（九个
+  // 状态名全写，分态项目也生效），进度开时再加 timeOffset 跟上滑走。
+
+  // 把一份覆盖并进现有覆盖（同 target/keyPath 覆盖旧值）。
+  const mergeEffectOverrides = (
+    base: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>,
+    add: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>,
+  ) => {
+    const next = { ...base };
+    for (const [state, list] of Object.entries(add)) {
+      const cur = [...(next[state] || [])];
+      for (const o of list) {
+        const idx = cur.findIndex((x) => x.targetId === o.targetId && x.keyPath === o.keyPath);
+        if (idx >= 0) cur[idx] = o;
+        else cur.push(o);
+      }
+      next[state] = cur;
+    }
+    return next;
+  };
+
+  // 特效进度切换并进现有切换：先清掉这个特效根图层旧的 timeOffset 元素，
+  // 进度开时再加新的；别的图层（开花/变形）的切换元素不动。
+  const mergeEffectTransitions = (d: CADoc, rootId: string, progress: boolean, duration: number) => {
+    const kept = ((d.stateTransitions || []) as CAStateTransitions)
+      .map((t) => ({ ...t, elements: (t.elements || []).filter((el: any) => !(el.targetId === rootId && el.keyPath === "timeOffset")) }))
+      .filter((t) => (t.elements || []).length > 0);
+    if (!progress) return kept as CADoc["stateTransitions"];
+    return [...kept, ...effectProgressTransitionsFor(rootId, duration)] as CADoc["stateTransitions"];
+  };
 
   const stripEffect = (d: CADoc, rootId: string): CADoc => {
-    const layers = removeFromTree(d.layers.filter((l) => l.id !== rootId), rootId).layers;
+    // 特效根可能被静止浮动外壳包着：删特效连外壳一起删，不留空壳，
+    // 外壳的 speed 覆盖一起清。
+    const wrapperId = idleWrapperIdFor(rootId);
+    let layers = removeFromTree(d.layers.filter((l) => l.id !== rootId && l.id !== wrapperId), rootId).layers;
+    layers = removeFromTree(layers, wrapperId).layers;
     const nextOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
     for (const [state, list] of Object.entries(d.stateOverrides || {})) {
-      nextOverrides[state] = list.filter((o) => o.targetId !== rootId);
+      nextOverrides[state] = list.filter((o) => o.targetId !== rootId && o.targetId !== wrapperId);
     }
-    return { ...d, layers, stateOverrides: nextOverrides };
+    return { ...d, layers, stateOverrides: nextOverrides, stateTransitions: mergeEffectTransitions(d, rootId, false, 0) };
   };
 
   const removeEffect = useCallback((effectId: string) => {
@@ -1754,10 +2124,10 @@ export function EditorProvider({
     });
   }, [doc, pushHistory]);
 
-  const setEffectStates = useCallback((effectId: string, opts: { locked: boolean; home: boolean }) => {
+  const setEffectStates = useCallback((effectId: string, opts: { locked: boolean; home: boolean; progress?: boolean }) => {
     if (!doc) return;
     const rootId = `fx-${effectId}`;
-    // 两个开关都关 = 特效拿掉，和主开关关掉一样。
+    // 锁屏/桌面两个开关都关 = 特效拿掉，和主开关关掉一样。
     if (!opts.locked && !opts.home) {
       removeEffect(effectId);
       return;
@@ -1765,27 +2135,42 @@ export function EditorProvider({
     setDoc((prev) => {
       if (!prev) return prev;
       const floating = prev.docs.floating;
-      if (!floating.layers.some((l) => l.id === rootId)) return prev;
+      // 特效根可能在静止浮动外壳里，整树找。
+      const root = findById(floating.layers, rootId);
+      if (!root) return prev;
       pushHistory(prev);
-      const nextOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = { ...(floating.stateOverrides || {}) };
-      for (const [state, list] of Object.entries(effectOverridesFor(rootId, opts.locked, opts.home))) {
-        const cur = [...(nextOverrides[state] || [])];
-        for (const o of list) {
-          const idx = cur.findIndex((x) => x.targetId === o.targetId && x.keyPath === o.keyPath);
-          if (idx >= 0) cur[idx] = o;
-          else cur.push(o);
-        }
-        nextOverrides[state] = cur;
+      const progress = opts.progress ?? effectProgressOn(root);
+      const duration = effectProgressDuration(root);
+      const nextRoot = applyEffectProgress(root, progress);
+      // 进度关时把旧 timeOffset 覆盖清掉，不然导出还会派生进度切换。
+      const baseOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
+      for (const [state, list] of Object.entries(floating.stateOverrides || {})) {
+        baseOverrides[state] = progress ? [...list] : list.filter((o) => !(o.targetId === rootId && o.keyPath === "timeOffset"));
       }
+      const nextOverrides = mergeEffectOverrides(baseOverrides, effectOverridesFor(rootId, opts.locked, opts.home, progress, duration));
       return {
         ...prev,
         activeCA: "floating",
-        docs: { ...prev.docs, floating: { ...floating, stateOverrides: nextOverrides } },
+        docs: {
+          ...prev.docs,
+          floating: {
+            ...floating,
+            // updateInTree 是合并 patch：关进度删掉的 timeOffset/actions
+            // 要显式写 undefined，不然旧值留着、进度关不掉。
+            layers: updateInTree(floating.layers, rootId, {
+              ...nextRoot,
+              timeOffset: (nextRoot as any).timeOffset,
+              actions: (nextRoot as any).actions,
+            } as Partial<AnyLayer>),
+            stateOverrides: nextOverrides,
+            stateTransitions: mergeEffectTransitions(floating, rootId, progress, duration),
+          },
+        },
       } as ProjectDocument;
     });
   }, [doc, pushHistory, removeEffect]);
 
-  const applyEffect = useCallback(async (effectId: string, opts?: { locked?: boolean; home?: boolean }) => {
+  const applyEffect = useCallback(async (effectId: string, opts?: { locked?: boolean; home?: boolean; progress?: boolean }) => {
     if (effectRunningRef.current) return;
     if (!doc) {
       toast({ title: "项目还没加载好", description: "等项目打开再加特效。" });
@@ -1801,8 +2186,14 @@ export function EditorProvider({
     setEffectStatus("正在加特效…");
     try {
       const { buildEffectPlanFor, effectRootId } = await import("@/lib/effects");
-      const { plan, label } = await buildEffectPlanFor(effectId, { canvasWidth: canvasW, canvasHeight: canvasH, geometryFlipped });
+      const { plan, label, progressByDefault } = await buildEffectPlanFor(effectId, { canvasWidth: canvasW, canvasHeight: canvasH, geometryFlipped });
       const rootId = effectRootId(effectId);
+      // 导入的特效默认带上滑进度（动画跟着手指走、不循环），内置默认不带；
+      // 调用方传了 progress 就听调用方的。
+      const progress = opts?.progress ?? progressByDefault;
+      const planRoot = plan.floatingLayers.find((l) => l.id === rootId) || plan.floatingLayers[0];
+      const duration = planRoot ? effectProgressDuration(planRoot) : 2;
+      const floatingLayers = plan.floatingLayers.map((l) => (l.id === rootId ? applyEffectProgress(l, progress) : l));
       setEffectStatus("正在存特效文件…");
       for (const a of plan.assets) {
         try { await nsSave(projectId, `assets/${a.filename}`, a.data); } catch { /* 单张存不上不中断 */ }
@@ -1811,21 +2202,16 @@ export function EditorProvider({
         if (!prev) return prev;
         pushHistory(prev);
         const nextFloatingBase = stripEffect(prev.docs.floating, rootId);
-        const nextOverrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = { ...(nextFloatingBase.stateOverrides || {}) };
-        for (const [state, list] of Object.entries(effectOverridesFor(rootId, locked, home))) {
-          const cur = [...(nextOverrides[state] || [])];
-          for (const o of list) {
-            const idx = cur.findIndex((x) => x.targetId === o.targetId && x.keyPath === o.keyPath);
-            if (idx >= 0) cur[idx] = o;
-            else cur.push(o);
-          }
-          nextOverrides[state] = cur;
-        }
+        const nextOverrides = mergeEffectOverrides(
+          { ...(nextFloatingBase.stateOverrides || {}) },
+          effectOverridesFor(rootId, locked, home, progress, duration),
+        );
         const nextFloating: CADoc = {
           ...nextFloatingBase,
-          layers: [...nextFloatingBase.layers, ...plan.floatingLayers],
+          layers: [...nextFloatingBase.layers, ...floatingLayers],
           selectedId: rootId,
           stateOverrides: nextOverrides,
+          stateTransitions: mergeEffectTransitions(nextFloatingBase, rootId, progress, duration),
         };
         return {
           ...prev,
@@ -1833,7 +2219,7 @@ export function EditorProvider({
           docs: { ...prev.docs, floating: nextFloating },
         } as ProjectDocument;
       });
-      toast({ title: `特效已加上（${label}）`, description: `雨珠 ${plan.stats.dropletCount} 颗，锁屏${locked ? "开" : "关"}、桌面${home ? "开" : "关"}，检查器里随时能改。` });
+      toast({ title: `特效已加上（${label}）`, description: `锁屏${locked ? "开" : "关"}、桌面${home ? "开" : "关"}${progress ? "，跟着上滑进度走" : ""}，检查器里随时能改。` });
     } catch (e) {
       console.error("[effects] 特效没加上", e);
       toast({ title: "特效没加上", description: e instanceof Error ? e.message : String(e) });
@@ -2021,6 +2407,15 @@ export function EditorProvider({
       if (!prev) return prev;
       const key = prev.activeCA;
       const cur = prev.docs[key];
+      // 静止浮动外壳不许写几何（见 selectLayer 注释）：外壳上的位置/
+      // 缩放覆盖装机时会和人物自己的叠着算，预览和真机就对不上。
+      // 选中已重定向到人物层，这里再兜一层，别的入口也写不进去。
+      const targetLayer: any = findById(cur.layers, id);
+      if (targetLayer && isIdleWrapper(targetLayer)) {
+        const { position, size, scale, rotation, rotationX, rotationY, opacity, zPosition, cornerRadius, ...rest } = patch as any;
+        if (!Object.keys(rest).length) return prev;
+        patch = rest as Partial<AnyLayer>;
+      }
       const shouldOnlyAffectState =
         !!cur.activeState &&
         cur.activeState !== 'Base State' &&
@@ -2071,6 +2466,13 @@ export function EditorProvider({
       if (!prev) return prev;
       const key = prev.activeCA;
       const cur = prev.docs[key];
+      // 同 updateLayer：浮动外壳不写几何，免得预览/装机叠着算。
+      const targetLayer: any = findById(cur.layers, id);
+      if (targetLayer && isIdleWrapper(targetLayer)) {
+        const { position, size, scale, rotation, rotationX, rotationY, opacity, zPosition, cornerRadius, ...rest } = patch as any;
+        if (!Object.keys(rest).length) return prev;
+        patch = rest as Partial<AnyLayer>;
+      }
       // 跟 updateLayer 同一个口径：patch 里带 animations/children（还有
       // name/blendMode/filters 这些）时直接写图层本身，不进状态覆盖。
       // 以前这里没这个判断，Locked/Unlock 态下拖“透明时间”滑块时，
@@ -2268,7 +2670,7 @@ export function EditorProvider({
       throw new Error('iPad 版图片不能用 GIF。');
     }
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
     } catch { }
@@ -2284,7 +2686,7 @@ export function EditorProvider({
       throw new Error('这套的图片不能用 GIF。');
     }
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
-    const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
+    const safe = uniqueAssetFilename(sanitizeFilename(filename) || `image-${Date.now()}.png`);
     try {
       await nsSave(projectId, `assets/${safe}`, fileToUpload);
     } catch { }
@@ -2623,9 +3025,16 @@ export function EditorProvider({
     bloomStatus,
     runMorph,
     setLayerIdleMotion,
+    toggleJumpAnimation,
+    setJumpSettings,
+    dragJumpLayer,
     setMorphTiming,
     morphRunning,
     morphStatus,
+    runDepthScene,
+    loadDepthMaskSource,
+    depthRunning,
+    depthStatus,
     applyEffect,
     removeEffect,
     setEffectStates,
@@ -2692,9 +3101,16 @@ export function EditorProvider({
     bloomStatus,
     runMorph,
     setLayerIdleMotion,
+    toggleJumpAnimation,
+    setJumpSettings,
+    dragJumpLayer,
     setMorphTiming,
     morphRunning,
     morphStatus,
+    runDepthScene,
+    loadDepthMaskSource,
+    depthRunning,
+    depthStatus,
     applyEffect,
     removeEffect,
     setEffectStates,

@@ -276,12 +276,12 @@ export async function downscaleImageBlob(blob: Blob, maxWidth: number, maxHeight
 // 导入 .tendies/.ca 包时，把视频图层收成帧存：
 //   ① 帧数按上限截断（循环 400、解锁同步 120），多余的帧文件不存进工程；
 //   ② 超出画布的帧缩到画布像素再存；
-//   ⓪ Drift 式 zPosition 翻帧组收成解锁同步视频图层（见 collapseFlipFrameGroups）。
+//   ⓪ 翻帧式 zPosition 翻帧组收成解锁同步视频图层（见 collapseFlipFrameGroups）。
 //   ③ 包里的视频文件（mp4/mov）不存进工程——编辑器播不了视频文件，
 //      打包再带上只是死重；单个视频配单个空视频图层时，现场解成帧接上去。
 
-// Drift 式 zPosition 翻帧组收成解锁同步视频图层：
-// Drift 导出的解锁同步视频不是一个视频图层，而是一个组（名叫 Chip）里塞 N 张
+// 翻帧式 zPosition 翻帧组收成解锁同步视频图层：
+// 别家导出的解锁同步视频不是一个视频图层，而是一个组（名叫 Chip）里塞 N 张
 // 静态帧图层（frame_0…frame_N-1，src 是 assets/0.jpg…），靠三态 zPosition
 // 覆盖翻帧（Locked 第 0 帧在最上、Unlock 末帧在最上；z 值用的就是
 // lib/video-sync.ts 里 syncVideoFrameZValues 那套数）。
@@ -417,7 +417,7 @@ export async function normalizeImportedVideoLayers(
 ): Promise<void> {
   if (!bundle.assets) bundle.assets = {};
   const assets = bundle.assets;
-  // 先把 Drift 式翻帧组收成视频图层，再走下面 ①②③（截断、缩图、视频文件处理）。
+  // 先把 翻帧式翻帧组收成视频图层，再走下面 ①②③（截断、缩图、视频文件处理）。
   collapseFlipFrameGroups(bundle);
   const videoLayers: VideoLayer[] = [];
   const walk = (layers: AnyLayer[] | undefined) => {
@@ -433,7 +433,7 @@ export async function normalizeImportedVideoLayers(
 
   for (const layer of videoLayers) {
     const maxFrames = maxFramesForVideo(!!layer.syncWWithState);
-    // 前缀可能是空串（Drift 的帧就叫 0.jpg、1.jpg…），空串是合法前缀，
+    // 前缀可能是空串（别家的帧就叫 0.jpg、1.jpg…），空串是合法前缀，
     // 不能用 || 吞掉——只在没写时才补默认。
     const prefix = layer.framePrefix ?? `${layer.id}_frame_`;
     let ext = layer.frameExtension || '.jpg';

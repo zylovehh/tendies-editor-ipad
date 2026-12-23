@@ -5,7 +5,8 @@ import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { listMorphSchemes } from "@/lib/morph";
 import type { MorphScheme } from "@/lib/morph";
-import { Plus, MoreVertical, ChevronRight, ChevronDown, Copy, Trash2, Check, Eye, EyeOff, AlertTriangle, Flower2, ArrowLeftRight } from "lucide-react";
+import { Plus, MoreVertical, ChevronRight, ChevronDown, Copy, Trash2, Check, Eye, EyeOff, AlertTriangle, ArrowLeftRight, ChevronsUp, Layers } from "lucide-react";
+import { hasJumpAnimation } from "@/lib/jump";
 import { useEditor } from "./editor-context";
 import { toast } from "@/hooks/use-toast";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import type { AnyLayer } from "@/lib/ca/types";
 import { isChromiumBrowser } from "@/lib/browser";
 import VideoLayerDialog from "./VideoLayerDialog";
 import { findPathTo } from "./canvas-preview/utils/layerTree";
+import { DepthMaskEditor } from "./depth-mask-editor";
 
 export function LayersPanel({ bare = false }: { bare?: boolean }) {
   const {
@@ -32,30 +34,38 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
     addTransformLayer,
     addReplicatorLayer,
     addLiquidGlassLayer,
-    runOneClickBloom,
-    bloomRunning,
     bloomStatus,
     runMorph,
+    toggleJumpAnimation,
+    runDepthScene,
+    loadDepthMaskSource,
+    depthRunning,
+    depthStatus,
     morphRunning,
     morphStatus,
     hiddenLayerIds,
     toggleLayerVisibility,
   } = useEditor();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const treeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingImageGroupRef = useRef<'BACKGROUND' | 'FLOATING' | undefined>(undefined);
   const schemeFileInputRef = useRef<HTMLInputElement | null>(null);
   // 变形方案菜单：打开菜单时刷新一次（内置方案 + 之前导入的方案）。
   const [morphSchemes, setMorphSchemes] = useState<MorphScheme[]>([]);
+  const [depthFgPos, setDepthFgPos] = useState(-30);
+  const [depthOpen, setDepthOpen] = useState(false);
+  const [maskSrc, setMaskSrc] = useState<{ url: string; mask?: any } | null>(null);
   useEffect(() => { setMorphSchemes(listMorphSchemes()); }, []);
   const key = doc?.activeCA ?? 'floating';
   const current = doc?.docs?.[key];
   const layers = current?.layers ?? [];
   const isGyro = doc?.meta?.gyroEnabled ?? false;
   const selectedId = current?.selectedId ?? null;
-  const selectedLayer = layers.find(l => l.id === selectedId)
-  // 一键开花认浮动画布里选中的图片图层（树图）；没选就点按钮选文件导入再开花。
-  const floatingSelected = doc?.docs?.floating?.layers?.find(l => l.id === doc?.docs?.floating?.selectedId);
-  const canBloomFromSelection = floatingSelected?.type === 'image';
+  const selectedLayer = selectedId ? findPathTo(layers, selectedId)?.at(-1) : undefined;
+  const selectedHasJump = hasJumpAnimation(selectedLayer);
+  const hasDepth = (() => {
+    const find = (ls: AnyLayer[]): boolean => ls.some((l) => (l as any).depthSettings || (l.children ? find(l.children) : false));
+    return find(doc?.docs?.wallpaper?.layers ?? []) || find(layers);
+  })();
 
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [dropPosition, setDropPosition] = useState<'before' | 'after' | 'into' | null>(null);
@@ -364,7 +374,7 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
     return row;
   };
 
-  // 顶栏三个按钮的尺寸：所有视口都收窄成一排（用户定）。
+  // 顶栏按钮的尺寸：所有视口都收窄成一排（用户定）。
   // 窄版：按钮 px-1、11px 字、图标 12px、无多余边距，三个 72px 一排正好放进 240 宽左栏（左栏拖拽下限就是 240）。
   const topBtn = "h-7 px-1 text-[11px] gap-1 has-[>svg]:px-1 shrink-0 whitespace-nowrap";
   const topIcon = "h-3 w-3";
@@ -372,7 +382,7 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
   const inner = (
     <>
       {/* 状态提示（上传/开花/变形进行中）单独占一行，不跟按钮挤同一排。 */}
-      {(uploadStatus || bloomStatus || morphStatus) && (
+      {(uploadStatus || bloomStatus || morphStatus || depthStatus) && (
         <div className="border-b shrink-0 px-2 py-0.5">
           {uploadStatus && (
             <div className="text-xs text-muted-foreground animate-pulse">
@@ -389,39 +399,15 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
               {morphStatus}
             </div>
           )}
+          {depthStatus && (
+            <div className="text-xs text-muted-foreground animate-pulse">
+              {depthStatus}
+            </div>
+          )}
         </div>
       )}
-      {/* 顶栏三个按钮：所有视口都是一排（flex-nowrap，不换行）。 */}
-      <div className="flex flex-nowrap items-center justify-between gap-0.5 px-1.5 py-0.5 border-b shrink-0">
-        {/* 一键开花：选中树图图层后直接开；没选就弹文件框导入树图再开。 */}
-        <Button
-          size="sm"
-          variant="ghost"
-          className={topBtn}
-          disabled={bloomRunning}
-          onClick={() => {
-            if (canBloomFromSelection && floatingSelected) {
-              runOneClickBloom({ layerId: floatingSelected.id });
-            } else {
-              treeFileInputRef.current?.click();
-            }
-          }}
-          title={canBloomFromSelection ? "对选中的树图一键开花" : "选一张树图导入并一键开花"}
-        >
-          <Flower2 className={topIcon} /> 一键开花
-        </Button>
-        <input
-          ref={treeFileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/jpg,image/webp"
-          className="hidden"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (treeFileInputRef.current) treeFileInputRef.current.value = "";
-            if (!f) return;
-            await runOneClickBloom({ file: f });
-          }}
-        />
+      {/* 顶栏按钮：所有视口都是一排（flex-nowrap，不换行）。 */}
+      <div className="flex flex-nowrap items-center gap-0.5 px-1.5 py-0.5 border-b shrink-0 overflow-x-auto scrollbar-hide">
         {/* 人物变形（方案制）：菜单里是已注册的变形方案（切块版、以后粒子版等），
             点方案就对多选的两张透明 PNG 做变形（先勾锁屏 A、后勾解锁 B）；
             「导入方案」导一个 .js 方案文件进来，下次打开还在。 */}
@@ -434,7 +420,7 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
               disabled={morphRunning}
               title="先多选两张图片图层（先选锁屏那张、再选解锁那张），再点人物变形选方案"
             >
-              <ArrowLeftRight className={topIcon} /> 人物变形
+              <ArrowLeftRight className={topIcon} /> 变形
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={4} className="w-[300px] caplay-morph-menu" onClick={(e) => e.stopPropagation()}>
@@ -483,6 +469,53 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
             }
           }}
         />
+        {/* 跳跃动画：选个图层点一下加上，跟上滑进度蹲蓄力、蹦、落地回弹；
+            已经有跳跃的图层按钮亮着，再点一次去掉。 */}
+        <Button
+          size="sm"
+          variant={selectedHasJump ? "default" : "ghost"}
+          className={topBtn}
+          onClick={() => toggleJumpAnimation()}
+          title="先选个图层，点一下加上跳跃动画：上滑时蹲蓄力、蹦起来、落地回弹。再点一次去掉"
+        >
+          <ChevronsUp className={topIcon} /> 跳跃
+        </Button>
+        <Popover open={depthOpen} onOpenChange={setDepthOpen}>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant="default" className={topBtn} disabled={depthRunning}
+              title="先选一张图片，选前景靠上还是靠下，再生成深景">
+              <Layers className={topIcon} /> 深景
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent side="bottom" align="start" className="w-64 p-3 space-y-2">
+            <div className="text-sm font-semibold">生成深景</div>
+            <div className="text-[11px] text-muted-foreground">前景位置（分层前选）：靠上盖住时钟，靠下只在图片下边</div>
+            <div className="grid grid-cols-3 gap-1">
+              {([[-50,"靠上"],[0,"居中"],[50,"靠下"]] as const).map(([v,label])=>(
+                <Button key={v} size="sm" variant={depthFgPos===v?"default":"ghost"} className="h-8 text-[12px]"
+                  onClick={()=>setDepthFgPos(v)}>{label}</Button>
+              ))}
+            </div>
+            <input type="range" min={-50} max={50} step={5} value={depthFgPos} className="w-full"
+              onChange={(e)=>setDepthFgPos(Number(e.target.value))} />
+            <div className="flex justify-between text-[10px] text-muted-foreground"><span>靠上·盖时钟</span><span>{depthFgPos}</span><span>靠下</span></div>
+            {hasDepth && (
+              <Button size="sm" variant="outline" className="w-full h-8" disabled={depthRunning}
+                onClick={async () => {
+                  setDepthOpen(false);
+                  const s = await loadDepthMaskSource();
+                  if (s) setMaskSrc(s);
+                  else toast({ title: "先生成深景", description: "生成深景之后再点深景，就能涂抹指定哪块去时钟后、哪块盖时钟。" });
+                }}>
+                涂抹指定区域（时钟后 / 盖时钟）
+              </Button>
+            )}
+            <Button size="sm" className="w-full h-8" disabled={depthRunning}
+              onClick={()=>{ setDepthOpen(false); runDepthScene({ fgPos: depthFgPos }); }}>
+              {depthRunning ? (depthStatus || "生成中…") : "生成深景"}
+            </Button>
+          </PopoverContent>
+        </Popover>
         {selectedLayer?.type === 'emitter' ? (
           <Tooltip disableHoverableContent={true}>
             <TooltipTrigger asChild>
@@ -493,7 +526,7 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
                   className={topBtn}
                   disabled={selectedLayer?.type === 'emitter'}
                 >
-                  <Plus className={topIcon} /> 添加图层
+                  <Plus className={topIcon} /> 添加
                 </Button>
               </div>
             </TooltipTrigger>
@@ -507,14 +540,19 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="ghost" className={topBtn}>
-                <Plus className={topIcon} /> 添加图层
+                <Plus className={topIcon} /> 添加
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => addTextLayer()}>文字图层</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => addShapeLayer("rect")}>基础图层</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => addGradientLayer()}>渐变图层</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>图片图层…</DropdownMenuItem>
+              {isGyro ? (<>
+                <DropdownMenuItem onSelect={() => { pendingImageGroupRef.current = 'BACKGROUND'; fileInputRef.current?.click(); }}>背景图片图层…</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { pendingImageGroupRef.current = 'FLOATING'; fileInputRef.current?.click(); }}>浮动图片图层（盖时钟）…</DropdownMenuItem>
+              </>) : (
+                <DropdownMenuItem onSelect={() => { pendingImageGroupRef.current = undefined; fileInputRef.current?.click(); }}>图片图层…</DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => {
                 setTimeout(() => setVideoLayerIsOpen(true), 0);
               }}>视频图层…</DropdownMenuItem>
@@ -564,10 +602,11 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
             if (imageFiles.length) setUploadStatus(imageFiles.length > 1 ? `Uploading ${imageFiles.length} images...` : 'Uploading image...');
             try {
               for (const file of imageFiles) {
-                try { await addImageLayerFromFile(file, doc?.activeCA ?? 'floating'); } catch { }
+                try { await addImageLayerFromFile(file, doc?.activeCA ?? 'floating', pendingImageGroupRef.current); } catch { }
               }
             } finally {
               setUploadStatus(null);
+              pendingImageGroupRef.current = undefined;
               if (fileInputRef.current) fileInputRef.current.value = "";
             }
           }}
@@ -669,6 +708,15 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
             </Button>
           </div>
         </div>
+      )}
+      {maskSrc && (
+        <DepthMaskEditor
+          imageUrl={maskSrc.url}
+          aspect={(doc?.meta.width || 390) / (doc?.meta.height || 844)}
+          initial={maskSrc.mask}
+          onClose={() => setMaskSrc(null)}
+          onApply={(mask) => { setMaskSrc(null); runDepthScene({ depthMask: mask }); }}
+        />
       )}
       <VideoLayerDialog open={videoLayerIsOpen} setVideoLayerIsOpen={setVideoLayerIsOpen} />
     </>

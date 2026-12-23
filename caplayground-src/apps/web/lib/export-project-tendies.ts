@@ -6,12 +6,12 @@
 import JSZip from "jszip";
 import { getProject, getFile } from "@/lib/storage";
 import { nsLoadBytesIfExists, nsLoadTextIfExists } from "@/lib/native-storage";
-import { jsonToProjectDoc, emptyProjectJsonDoc } from "@/lib/project-json";
+import { jsonToProjectDoc, emptyProjectJsonDoc, gyroDepthExportDoc } from "@/lib/project-json";
 import type { ProjectJson } from "@/lib/project-json";
 import { buildCaText } from "@/lib/export-ca";
-import { buildDepthTendiesBlob } from "@/lib/depth-engine/depth-export";
+import { buildDepthTendiesBlob, compressDepthPngs } from "@/lib/depth-engine/depth-export";
 import { encryptWallive1 } from "@/lib/ca/wallive1";
-import { exportVariantsFor, buildVariantDoc, copyTemplateIntoOutput } from "@/lib/dual-size-export";
+import { exportVariantsFor, buildVariantDoc, copyTemplateIntoOutput, exportWallpaperFolderName, exportCaFolderName } from "@/lib/dual-size-export";
 import { applyIssuanceMark } from "@/lib/issuance-mark";
 
 // 导出用：某一份文档引用的共享文件名（图片、发射器图片、视频帧），按画布分开算，导出的 .ca 里只放该画布用到的文件。
@@ -25,7 +25,7 @@ function referencedFilenamesForDoc(layers: any[]): Set<string> {
       }
       if (l.type === "video") {
         const count = Math.max(0, Math.floor(l.frameCount || 0));
-        // 前缀可能是空串（Drift 的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
+        // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
         const prefix = l.framePrefix ?? `${l.id}_frame_`;
         let ext = l.frameExtension || ".jpg";
         if (!ext.startsWith(".")) ext = `.${ext}`;
@@ -39,6 +39,9 @@ function referencedFilenamesForDoc(layers: any[]): Set<string> {
           }
         }
       }
+      // 深景原图/深度图随包：导回编辑器能按原参数重新生成。
+      if (l.depthSource) { const n = String(l.depthSource).split("/").pop(); if (n) out.add(n); }
+      if (l.depthMap) { const n = String(l.depthMap).split("/").pop(); if (n) out.add(n); }
       if (Array.isArray(l.children)) walk(l.children);
     }
   };
@@ -100,54 +103,33 @@ async function buildExportCa(
   const caDoc = (doc as any).docs[key];
   const { mainCaml, indexXml, assetManifest } = buildCaText((doc as any).meta, key, caDoc);
   const assets: Array<{ filename: string; data: ArrayBuffer }> = [];
+  const missing: string[] = [];
   for (const fn of referencedFilenamesForDoc(caDoc.layers || [])) {
     const buf = await readExportAsset((doc as any).meta.id, (doc as any).meta.name, fn);
-    if (buf) assets.push({ filename: fn, data: buf });
+    if (buf) assets.push({ filename: fn, data: buf }); else missing.push(fn);
   }
+  // 深景原图/深度图缺了不拦导出（旧包没带时救回来的项目照样能导），其余图片缺了拦下。
+  const optional = new Set<string>();
+  const collectOptional = (list: any[]) => { for (const l of list || []) { if (l.depthSource) optional.add(String(l.depthSource).split("/").pop() as string); if (l.depthMap) optional.add(String(l.depthMap).split("/").pop() as string); if (Array.isArray(l.children)) collectOptional(l.children); } };
+  collectOptional(caDoc.layers || []);
+  const fatal = missing.filter((fn) => !optional.has(fn));
+  if (fatal.length) throw new Error(`导出缺图片文件：${fatal.join("、")}，重新导入后再导出`);
   return { mainCaml, indexXml, assetManifest, assets };
 }
 
-// 原样直通导出：读回导入时存下的原包字节（original.tendies），只做打标和 UUID 换新，
-// 场景数据一字不动。原包丢失（老项目、导入时没存下）返回 null，调用方回退重建链路。
-export async function buildPassthroughTendiesBlob(
-  projectId: string,
-  opts?: { plaintext?: boolean }
-): Promise<Blob | null> {
-  const originalBytes = await nsLoadBytesIfExists(projectId, "original.tendies");
-  if (!originalBytes || originalBytes.byteLength === 0) return null;
-  const { maybeDecryptWallive1, encryptWallive1 } = await import("@/lib/ca/wallive1");
-  const decrypted = await maybeDecryptWallive1(new Blob([originalBytes]));
-  const plainBytes = new Uint8Array(await decrypted.arrayBuffer());
-  const proj = await getProject(projectId);
-  const baseName = proj?.name || "Wallpaper";
-  const { buildPassthroughZipBytes } = await import("@/lib/passthrough-export");
-  const outBytes = await buildPassthroughZipBytes(plainBytes, baseName);
-  const blob = new Blob([outBytes as unknown as BlobPart], { type: "application/zip" });
-  if (opts?.plaintext) return blob;
-  return encryptWallive1(blob);
-}
-
 // 把一个本机项目导成 .tendies 包（Blob）。默认加密，明文导出传 { plaintext: true }。
-// 默认先试原样直通（导入时存了原包就用原包打标导出，场景数据一字不动）；
-// 没有原包（老项目）或明确传 editMode: true 才走下面的重建链路。
 export async function buildProjectTendiesBlob(
   projectId: string,
-  opts?: { plaintext?: boolean; editMode?: boolean }
+  opts?: { plaintext?: boolean }
 ): Promise<Blob> {
-  if (!opts?.editMode) {
-    try {
-      const passthrough = await buildPassthroughTendiesBlob(projectId, opts);
-      if (passthrough) return passthrough;
-    } catch (e) {
-      // 直通失败（原包损坏等）回退重建链路，别让导出直接挂掉。
-      console.warn("直通导出失败，回退重建链路", e);
-    }
-  }
-  const doc = await loadProjectDoc(projectId);
+  const loadedDoc = await loadProjectDoc(projectId);
+  // 深景/陀螺仪导单文件陀螺仪格式（见 ExportDialog 同处说明）：
+  // 合并 BACKGROUND/FLOATING 到 wallpaper 文档、gyro 模板、视差表驱动倾斜。
+  const { doc, isGyro } = gyroDepthExportDoc(loadedDoc) as { doc: any; isGyro: boolean };
   const proj = await getProject(projectId);
   const baseName = proj?.name || doc.meta.name || "Project";
-  const nameSafe = baseName.replace(/[^a-z0-9\-_]+/gi, "-");
-  const isGyro = doc.meta.gyroEnabled ?? false;
+  const nameSafeRaw = baseName.replace(/[^a-z0-9\-_]+/gi, "-");
+  const nameSafe = /[a-z0-9]/i.test(nameSafeRaw) ? nameSafeRaw : "Custom";
 
   // 本次导出要出的几套尺寸：只填一套图时就是画布本身那套（老行为）；
   // 哪套填了图就多出那套（多尺寸导出，见 lib/dual-size-export）。
@@ -169,7 +151,9 @@ export async function buildProjectTendiesBlob(
   while (exportNumber === 7400) {
     exportNumber = 1000 + Math.floor(Math.random() * 9000);
   }
-  const exportFamily = nameSafe.replace(/[^a-z0-9]/gi, "") || "Custom";
+  const rawFamily = nameSafe.replace(/[^a-z0-9]/gi, "");
+  // 家族名带 WWDC 痕迹会让壁纸匣把单文件包判旧格式弹转换（转换丢视差）。
+  const exportFamily = !rawFamily || /^(wwdc_?2022|wwdc22)$/i.test(rawFamily) ? "Custom" : rawFamily;
 
   const templateEndpoint = isGyro ? "/templates/gyro-tendies.zip" : "/templates/tendies.zip";
   const templateResponse = await fetch(templateEndpoint, {
@@ -210,7 +194,7 @@ export async function buildProjectTendiesBlob(
 
   if (isGyro) {
     const caFolderPath =
-      `descriptors/${exportUuid}/versions/0/contents/${exportNumber}.WWDC_2022-${sizeSuffix}.wallpaper/wallpaper.ca`;
+      `descriptors/${exportUuid}/versions/0/contents/${exportWallpaperFolderName(exportNumber, exportFamily, sizeSuffix)}/wallpaper.ca`;
     const built = await buildExportCa(doc, "wallpaper");
     outputZip.file(`${caFolderPath}/main.caml`, checkCaml(built.mainCaml));
     outputZip.file(`${caFolderPath}/index.xml`, built.indexXml);
@@ -223,8 +207,8 @@ export async function buildProjectTendiesBlob(
         const variantDoc = variantDocs.get(variant.suffix) ?? doc;
         const caFolderPath =
           key === "floating"
-            ? `descriptors/${exportUuid}/versions/1/contents/${exportNumber}.WWDC_2022-${variant.suffix}.wallpaper/7400.WWDC_2022_Floating-${variant.suffix}.ca`
-            : `descriptors/${exportUuid}/versions/1/contents/${exportNumber}.WWDC_2022-${variant.suffix}.wallpaper/7400.WWDC_2022_Background-${variant.suffix}.ca`;
+            ? `descriptors/${exportUuid}/versions/1/contents/${exportWallpaperFolderName(exportNumber, exportFamily, variant.suffix)}/${exportCaFolderName(exportNumber, exportFamily, "Floating", variant.suffix)}`
+            : `descriptors/${exportUuid}/versions/1/contents/${exportWallpaperFolderName(exportNumber, exportFamily, variant.suffix)}/${exportCaFolderName(exportNumber, exportFamily, "Background", variant.suffix)}`;
         const built = await buildExportCa(variantDoc as any, key);
         outputZip.file(`${caFolderPath}/main.caml`, checkCaml(built.mainCaml));
         outputZip.file(`${caFolderPath}/index.xml`, built.indexXml);
@@ -233,6 +217,9 @@ export async function buildProjectTendiesBlob(
       }
     }
   }
+
+  // 深景 PNG 先压（清全透明处的颜色），再打发行标记。
+  await compressDepthPngs(outputZip);
 
   // 原创发行标记：编辑器导出的都算原创，PNG 写文字块 + 包内登记编号（投稿不走这里）。
   await applyIssuanceMark(outputZip, baseName);

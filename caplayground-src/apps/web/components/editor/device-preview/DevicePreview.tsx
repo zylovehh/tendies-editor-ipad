@@ -13,6 +13,7 @@ import { useTimeline } from "@/context/TimelineContext";
 import { setViewerLiveUnlockProgress, setViewerLiveSleepProgress } from "@/lib/viewer-live-state";
 import { findTransition, transitionDuration, applyTransitionAt, applySettledTimeOffsets } from "@/lib/viewer-transition";
 import { getDuoGuideFrames, type DuoGuideMode } from "@/lib/editor/duo-guides";
+import { docHasDepthGyro } from "@/lib/project-json";
 import type { VariantId } from "@/lib/dual-size-export";
 
 // Duo 开屏动画时长（毫秒）：合页转开 420ms，换尺寸，再转平 420ms。
@@ -56,6 +57,8 @@ type Props = {
   autoLockSignal?: number;
   // 横竖屏旋转动画（上层尺寸切换器传进来）：转出去 / 转回来 / 平时。
   // 转出去时框转 90°（方向由 rotateDir 定）+ 缩到 0.55，换完尺寸再转回正。
+  // 查看器「解锁」态只看壁纸解锁后的样子，不带桌面 Dock；「主屏」态才带。
+  hideHomeScreen?: boolean;
   rotatePhase?: RotatePhase;
   // 旋转方向：1 顺时针（竖屏→横屏），-1 逆时针（横屏→竖屏）。
   rotateDir?: 1 | -1;
@@ -72,6 +75,7 @@ export default function DevicePreview({
   autoSleepSignal = 0,
   autoWakeSignal = 0,
   autoLockSignal = 0,
+  hideHomeScreen = false,
   rotatePhase = "idle",
   rotateDir = 1,
 }: Props) {
@@ -85,15 +89,22 @@ export default function DevicePreview({
     background,
     wallpaper,
   } = dispDoc?.docs || {}
-  const gyroEnabled = dispDoc?.meta.gyroEnabled ?? false;
+  // 预览和导出用同一个深景判定：导出 gyroDepthExportDoc 看
+  // meta.gyroEnabled 或深景层/视差表，预览只看 meta 时，有深景但
+  // meta 没写上的项目预览读 floating 旧文档、导出读 wallpaper，
+  // 两边位置大小对不上（2026-12-23 巨人包实证）。
+  const gyroEnabled = !!(dispDoc?.meta.gyroEnabled) || docHasDepthGyro(dispDoc);
   const main = gyroEnabled ? wallpaper : floating
   const canvasWidth = dispDoc?.meta.width ?? 390;
   const canvasHeight = dispDoc?.meta.height ?? 844;
 
   const [storedDepth, setClockDepthEffect] = useLocalStorage<boolean>("caplay_preview_clock_depth", true);
-  // 查看器只看模式（screenSwipeUnlock）深景强制开：开关在框上方、查看器里被裁掉点不到，
-  // 以前默认关导致真机没深景。编辑器里仍可手动开关。
-  const clockDepthEffect = screenSwipeUnlock ? true : storedDepth;
+  // 深景开关编辑器和查看器都听用户的（默认开）：以前查看器模式写死强制开，
+  // 开关拨了不读存的值、点了没反应（2026-12-21 哥哥报失效，根子在这）。
+  const clockDepthEffect = storedDepth;
+  // 没有浮动层就没有深景可压：开关禁用并说明，不许点了没反应。
+  const hasFloatingLayers = ((floating as any)?.layers?.length ?? 0) > 0
+    || ((wallpaper as any)?.layers ?? []).some((l: any) => l?.name === "FLOATING");
   const guideFrames = getDuoGuideFrames(canvasWidth, canvasHeight);
   // 锁屏预览的裁切跟着当前尺寸走（底下尺寸切换器就是横竖屏切换，上面不用再切一遍）：
   // 手机看 iPhone 竖屏那圈（就是整张），iPad 竖屏看竖屏那圈（整张），
@@ -393,6 +404,19 @@ export default function DevicePreview({
       setPhoneState(PHONE_STATES.LOCKED);
       setDragOffset(0);
       setUnlockUiProgress(0);
+      setSleepUiProgress(0);
+      // 入口重置补全：拖动/动画标志一并复位并停掉在跑的动画帧，
+      // 不然上次拖动完成动画卡住的标志会让这次点开停在主屏没时钟。
+      setIsDragging(false);
+      setIsAnimatingToSleep(false);
+      setIsAnimatingFromSleep(false);
+      setIsAnimatingDragCancel(false);
+      setIsAnimatingDragComplete(false);
+      for (const ref of [toSleepAnimationRef, fromSleepAnimationRef, dragCancelAnimationRef, dragCompleteAnimationRef]) {
+        if (ref.current) { cancelAnimationFrame(ref.current); ref.current = null; }
+      }
+      wasSleepingRef.current = false;
+      previousStateRef.current = PHONE_STATES.LOCKED;
       // 回到锁屏就把录屏共用的实时解锁进度也清零：不然上次解锁完的旧进度（=1）
       // 会留在那，下次录视频一开头就是解锁那套，锁屏那段全丢。
       setViewerLiveUnlockProgress(0, false);
@@ -442,6 +466,24 @@ export default function DevicePreview({
       }
     };
   }, [showPreview]);
+
+  // 文档晚到补刷：预览先挂载、项目文档后加载时，上面那个 effect 算到的是空图层，
+  // 锁屏就一直空着（上滑解锁才出图）。文档一到就按当前手机状态补算一遍；
+  // 拖动/动画进行中不打断（和主题切换同一套守卫）。
+  const docArrivedRef = useRef(false);
+  useEffect(() => {
+    if (!showPreview) { docArrivedRef.current = false; return; }
+    const hasLayers = (main?.layers?.length ?? 0) + (background?.layers?.length ?? 0) > 0;
+    if (!hasLayers || docArrivedRef.current) return;
+    if (isDragging || isAnimatingDragComplete || isAnimatingToSleep || isAnimatingFromSleep || isAnimatingDragCancel || entryAnimRef.current) return;
+    docArrivedRef.current = true;
+    const currentLayers = getAppliedLayers(stateForOverrides(phoneState));
+    setPreviewLayers([
+      ...currentLayers.background,
+      ...currentLayers.floating,
+    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPreview, main, background]);
 
   const prevThemeRef = useRef(theme);
   useEffect(() => {
@@ -862,7 +904,7 @@ export default function DevicePreview({
 
         {/* 真机桌面：解锁进度 >0 就在锁屏下面露出来，Dock 随进度滑入落位；
             锁屏层在上面跟着手指滑走。息屏时不显示（和原来解锁 dock 的行为一致）。 */}
-        {!isSleep && unlockProgress > 0 && (
+        {!isSleep && !hideHomeScreen && unlockProgress > 0 && (
           <HomeScreen width={previewWidth} height={previewHeight} uiScale={uiScale} unlockProgress={unlockProgress} />
         )}
 
@@ -876,7 +918,7 @@ export default function DevicePreview({
           showButtons={!isSleep}
           uiScale={uiScale}
           frameYOffset={cropY}
-          forceDepth={clockDepthEffect}
+          depthEffect={clockDepthEffect && hasFloatingLayers}
         />
 
         {/* 息屏变暗遮罩：跟着息屏进度盖到明显变暗但壁纸还看得见（不黑），屏幕上看到的就是录到的息屏段。 */}
@@ -972,12 +1014,16 @@ export default function DevicePreview({
               </button>
             </div>
           )}
-          <div className="flex shrink-0 items-center gap-2 rounded-md bg-white/80 dark:bg-gray-900/70 border border-gray-200 dark:border-gray-700 px-2 py-1">
-            <Label>深景效果</Label>
+          <div
+            className={`flex shrink-0 items-center gap-2 rounded-md bg-white/80 dark:bg-gray-900/70 border border-gray-200 dark:border-gray-700 px-2 py-1 ${hasFloatingLayers ? "" : "opacity-55"}`}
+            title={hasFloatingLayers ? "开：人物层压住时钟；关：时钟在最上" : "这张壁纸没有浮动层，没有深景效果"}
+          >
+            <Label>{hasFloatingLayers ? "深景效果" : "深景 · 无浮层"}</Label>
             <Switch
-              checked={clockDepthEffect}
+              aria-label="深景效果"
+              checked={clockDepthEffect && hasFloatingLayers}
               onCheckedChange={setClockDepthEffect}
-              disabled={isAnimatingDragCancel || isAnimatingDragComplete || isAnimatingToSleep || isAnimatingFromSleep}
+              disabled={!hasFloatingLayers || isAnimatingDragCancel || isAnimatingDragComplete || isAnimatingToSleep || isAnimatingFromSleep}
             />
           </div>
           {hasAppearanceSplit && (

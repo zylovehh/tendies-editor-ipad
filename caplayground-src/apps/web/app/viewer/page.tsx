@@ -2,18 +2,18 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import JSZip from "jszip";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { AspectRatio } from "@/components/ui/aspect-ratio";
+import { LayoutGrid, List, Settings, Plus, ChevronRight, ChevronLeft, Images, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useLocalStorage } from "@/hooks/use-local-storage";
 import { ensureUniqueProjectName, createProject, listProjects, deleteProject } from "@/lib/storage";
 import { nsSave, nsSaveVerified, nsLoadBytesIfExists } from "@/lib/native-storage";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs } from "@/lib/project-json";
 import type { AnyLayer } from "@/lib/ca/types";
 import type { ProjectJson, ProjectJsonDoc } from "@/lib/project-json";
 import type { CAAsset } from "@/lib/ca/types";
+import { viewerBuild, viewerVersionLabel } from "@/lib/viewer-version";
 
 // 壁纸查看器：导入一个装满 .tendies / .tendiesx / .tendiex 的 zip，每张壁纸都能点开看交互效果。
-// .tendiesx / .tendiex 和 .tendies 走同一套解包（zip 或 WALLIVE1 加密），只是扩展名不同。
+// .tendiesx / .tendiex 和 .tendies 走同一套解包（zip 或加密包），只是扩展名不同。
 // 导入后每张壁纸存成一个项目（和编辑器同一套项目系统），点开进编辑器的
 // 只看模式（?view=1），只看不动手改。
 //
@@ -23,7 +23,7 @@ import type { CAAsset } from "@/lib/ca/types";
 // 2. 缩略图懒加载：只有滑到眼前的卡片才读图，滑走的不读。
 // 3. 左滑删除不再每动一像素就 setState 重渲染整个图库，改走 ref 直接改卡片样式，
 //    松手那一下才决定删不删。
-type ViewerProject = { id: string; name: string; createdAt: string; width?: number; height?: number };
+type ViewerProject = { id: string; name: string; createdAt: string; width?: number; height?: number; sizeBytes?: number };
 
 // 保存视频的目录（Documents 下的文件夹名，存在本地，下次打开还记得）。
 export const VIEWER_SAVE_DIR_KEY = "caplay_viewer_save_dir";
@@ -36,6 +36,20 @@ export function getViewerSaveDir(): string {
   }
 }
 
+
+// 日期统一成 2026/12/21 这种一眼能扫的写法。
+function formatViewerDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+// 缩略图兜底渐变的色相：按名字算，同一张壁纸每次颜色一样。
+function fallbackHue(name: string): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return h;
+}
+
 export default function ViewerPage() {
   const [projects, setProjects] = useState<ViewerProject[]>([]);
   // 每张卡片的缩略图地址（thumb.jpg 的 object URL），只有滑到眼前才读。
@@ -46,7 +60,24 @@ export default function ViewerPage() {
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   // 保存视频目录设置。
   const [saveDir, setSaveDir] = useState(DEFAULT_VIEWER_SAVE_DIR);
+  // 网格 / 列表两种看法，记住上次选的（和时钟设置同一族本地存储键）。
+  const [layout, setLayout] = useLocalStorage<string>("caplay_viewer_layout", "grid");
+  // 缩略图读不到/坏了的壁纸：显示渐变底 + 名字首字，不出黑块白块。
+  const [thumbFailed, setThumbFailed] = useState<Record<string, boolean>>({});
   const [showSettings, setShowSettings] = useState(false);
+  // 顶栏显示版本号：装的是哪一版一眼确认（build18 跑旧网页时界面没号、只能猜）。
+  const [versionLabel, setVersionLabel] = useState("");
+  // 从壁纸坊项目页进来（?from=projects）：顶上出“项目”返回键，
+  // 查看器版本号藏掉（那是查看器 App 的号，壁纸坊里显示会混）。
+  // 查看器 App 自己打开没有这个参数，界面和原来一模一样。
+  const [fromProjects, setFromProjects] = useState(false);
+  useEffect(() => {
+    try {
+      const from = new URLSearchParams(window.location.search).get("from");
+      if (from === "projects") { setFromProjects(true); return; }
+    } catch {}
+    setVersionLabel(viewerVersionLabel());
+  }, []);
   // 左滑删除：只用 ref 跟手，不走 React 状态，滚动时不重渲染图库。
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const swipeRef = useRef<{ id: string; startX: number; dx: number; moved: boolean } | null>(null);
@@ -87,7 +118,7 @@ export default function ViewerPage() {
   const refreshProjects = useCallback(async () => {
     const list = await listProjects();
     const sorted = [...list].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    setProjects(sorted.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+    setProjects(sorted.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height, sizeBytes: p.sizeBytes })));
   }, []);
 
   useEffect(() => { refreshProjects(); }, [refreshProjects]);
@@ -106,15 +137,20 @@ export default function ViewerPage() {
           const parsed = jsonToProjectDoc(JSON.parse(pjText), { id: project.id, name: project.name, width: project.width || 390, height: project.height || 844 } as any);
           const { generateViewerThumb } = await import("@/lib/viewer-thumb");
           const blob = await generateViewerThumb(parsed, project.id);
-          await nsSave(project.id, "thumb.jpg", blob);
+          await nsSave(project.id, "thumb.jpg", blob, { verify: false });
           buf = await blob.arrayBuffer();
         }
       }
       if (buf) {
         const url = URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
         setThumbUrls((prev) => ({ ...prev, [project.id]: url }));
+      } else {
+        // 这张实在没小图：走渐变兜底，不留黑块白块。
+        setThumbFailed((prev) => ({ ...prev, [project.id]: true }));
       }
-    } catch { /* 这张没图就先空着，不卡住别的卡片 */ }
+    } catch {
+      setThumbFailed((prev) => ({ ...prev, [project.id]: true }));
+    }
     finally {
       thumbLoadingRef.current.delete(project.id);
     }
@@ -153,8 +189,8 @@ export default function ViewerPage() {
     const name = await ensureUniqueProjectName(fileName);
     const width = Math.round(tendies.project.width);
     const height = Math.round(tendies.project.height);
-    const gyroEnabled = !!tendies.wallpaper;
-    await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled });
+    const gyroEnabled = !!tendies.wallpaper || !!tendies.depthSignal;
+    await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled, sizeBytes: blob.size });
 
     const toDoc = (bundle: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any } | undefined): ProjectJsonDoc => {
       if (!bundle) return emptyProjectJsonDoc();
@@ -173,39 +209,46 @@ export default function ViewerPage() {
       };
     };
     const bgRoot = (tendies.background?.root || tendies.floating?.root) as any;
-    const background = bgRoot?.backgroundColor ?? "#e5e7eb";
+    const background = bgRoot?.backgroundColor ?? "#0b0e14";
+    const { docs } = mergeLayeredDepthDocs(
+      { background: toDoc(tendies.background), floating: toDoc(tendies.floating), wallpaper: toDoc(tendies.wallpaper) },
+      { width, height, background, force: !!tendies.depthSignal && !tendies.wallpaper }
+    );
     const json: ProjectJson = {
       version: 1,
       meta: { id, name, width, height, background, geometryFlipped: tendies.project.geometryFlipped, gyroEnabled },
       activeCA: gyroEnabled ? "wallpaper" : "floating",
-      docs: {
-        background: toDoc(tendies.background),
-        floating: toDoc(tendies.floating),
-        wallpaper: toDoc(tendies.wallpaper),
-      },
+      docs,
     };
     const written = new Set<string>();
     const bundles = [tendies.floating, tendies.background, tendies.wallpaper];
+    const assetJobs: Array<{ filename: string; data: Blob }> = [];
     for (const bundle of bundles) {
       const assets = (bundle?.assets || {}) as Record<string, CAAsset>;
       for (const [filename, asset] of Object.entries(assets)) {
         if (written.has(filename)) continue;
         written.add(filename);
-        const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
-        await nsSave(id, `assets/${filename}`, data);
+        assetJobs.push({ filename, data: asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]) });
       }
     }
+    // 素材并行写（6 路），不再一个等一个；原包同时开始写，不排在素材后面。
+    const originalPromise = nsSave(id, "original.tendies", blob, { verify: false }).catch(() => null);
+    let assetCursor = 0;
+    await Promise.all(Array.from({ length: Math.min(6, assetJobs.length) }, async () => {
+      while (assetCursor < assetJobs.length) {
+        const job = assetJobs[assetCursor++];
+        await nsSave(id, `assets/${job.filename}`, job.data, { verify: false });
+      }
+    }));
     await nsSaveVerified(id, "project.json", JSON.stringify(json));
     // 分享用：把原包原样存一份，分享时直接发这个原包，UUID 和内容都不变，
     // 安装器那边才能按包比对去重（只看名字会误判）。
-    try {
-      await nsSave(id, "original.tendies", blob);
-    } catch { /* 原包存不下不影响导入，只是分享时拿不到原包 */ }
+    await originalPromise; /* 原包存不下不影响导入，只是分享时拿不到原包 */
     // 导入时顺手画一张小图，图库打开直接显示，不用再现算。
     try {
       const { generateViewerThumb } = await import("@/lib/viewer-thumb");
       const thumb = await generateViewerThumb(json as any, id);
-      await nsSave(id, "thumb.jpg", thumb);
+      await nsSave(id, "thumb.jpg", thumb, { verify: false });
     } catch { /* 小图画不出来不影响导入，图库里那张先空着 */ }
     return { id, name };
   }, []);
@@ -329,94 +372,220 @@ export default function ViewerPage() {
     }
   };
 
-  return (
-    <div className="min-h-screen max-w-6xl mx-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))]">
-      <div className="flex items-center justify-between mb-4 gap-2">
-        <h1 className="text-xl font-bold shrink-0">壁纸查看器</h1>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setShowSettings((v) => !v)}>
-            设置
-          </Button>
-          <Button onClick={() => zipInputRef.current?.click()} disabled={importing}>
-            {importing ? "导入中…" : "导入壁纸包 ZIP"}
-          </Button>
-        </div>
-        <input
-          ref={zipInputRef}
-          type="file"
-          accept=".zip,.tendies,.tendiesx,.tendiex"
-          className="hidden"
-          onChange={handleZipChange}
+  const isList = layout === "list";
+  const openProject = (project: ViewerProject) => {
+    // 左滑刚结束别当成点开（只拦被滑过的那张）。
+    if (justSwipedIdRef.current === project.id) { justSwipedIdRef.current = null; return; }
+    // 跳转带版本号：第二跳也绕开旧网页缓存，不然点开的还是旧界面。
+    // 从壁纸坊进来时带 from=viewer-projects，预览返回回到这个图库。
+    window.location.href = fromProjects
+      ? `/editor/${project.id}?view=1&from=viewer-projects`
+      : `/editor/${project.id}?view=1&v=${viewerBuild()}`;
+  };
+  const swipeProps = (project: ViewerProject) => ({
+    "data-project-id": project.id,
+    style: { touchAction: "pan-y" as const },
+    onTouchStart: (e: React.TouchEvent) => onCardTouchStart(e, project),
+    onTouchMove: (e: React.TouchEvent) => onCardTouchMove(e, project),
+    onTouchEnd: () => onCardTouchEnd(project),
+    onClick: () => openProject(project),
+  });
+  const thumbView = (project: ViewerProject, big: boolean) => {
+    const url = thumbUrls[project.id];
+    if (url && !thumbFailed[project.id]) {
+      return (
+        <img
+          src={url}
+          alt={project.name}
+          draggable={false}
+          loading="lazy"
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setThumbFailed((prev) => ({ ...prev, [project.id]: true }))}
         />
-      </div>
-      {showSettings && (
-        <div className="border rounded-lg p-3 mb-4 flex flex-col gap-1.5">
-          <label className="flex items-center gap-3 text-sm">
-            <span className="shrink-0">保存视频目录</span>
-            <input
-              type="text"
-              value={saveDir}
-              onChange={(e) => saveSaveDir(e.target.value)}
-              className="flex-1 min-w-0 border rounded-md px-2 py-1.5 text-sm bg-background"
-              placeholder="预览视频"
-            />
-          </label>
-          <p className="text-xs text-muted-foreground">
-            保存预览视频时直接存到手机“文件”→“我的 iPhone”→“壁纸查看器”→这个文件夹里，不再每次弹分享单。改个名字就是换个文件夹。
-          </p>
+      );
+    }
+    if (thumbFailed[project.id]) {
+      // 缩略图生成失败兜底：按名字取一个色相的渐变底 + 首字，不出黑块白块。
+      const hue = fallbackHue(project.name);
+      return (
+        <div
+          className="absolute inset-0 flex items-center justify-center"
+          style={{ background: `linear-gradient(160deg, hsl(${hue} 55% 32%), hsl(${(hue + 50) % 360} 60% 14%))` }}
+        >
+          <span style={{ fontSize: big ? 56 : 20, fontWeight: 600, color: "rgba(255,255,255,0.85)" }}>
+            {project.name.trim().charAt(0) || "壁"}
+          </span>
         </div>
-      )}
-      <p className="text-sm text-muted-foreground mb-4">
-        导入一个装满 .tendies / .tendiesx / .tendiex 的 zip（单个 .tendies / .tendiesx / .tendiex 也行），点一张壁纸就能看它的交互效果（动画、视差、锁屏状态）。左滑一张卡片可以删除它（删的是手机里导入的那份，重新导入还能回来）。
-      </p>
-      {importStatus && <p className="text-sm mb-4">{importStatus}</p>}
-      {error && <p className="text-sm text-red-500 mb-4">{error}</p>}
-      {projects.length === 0 ? (
-        <div className="border rounded-lg p-8 text-center text-muted-foreground">
-          还没有壁纸。点右上角“导入壁纸包 ZIP”，选一个装满 .tendies 的 zip 文件。
+      );
+    }
+    return <div className="viewer-shimmer absolute inset-0" />;
+  };
+
+  return (
+    <div className="viewer-shell min-h-[100dvh]">
+      {/* 顶栏：标题 + 张数，右边收进网格/列表切换、设置、导入，全部液态玻璃。 */}
+      <header className="viewer-header sticky top-0 z-40">
+        <div
+          className="mx-auto flex w-full max-w-[1180px] items-center gap-1 px-2.5 pb-1 sm:gap-1.5 sm:px-4"
+          style={{ paddingTop: "max(4px, env(safe-area-inset-top))" }}
+        >
+          {fromProjects && (
+            <button
+              className="viewer-icon-btn shrink-0"
+              onClick={() => { window.location.href = "/projects.html"; }}
+              aria-label="返回项目"
+            >
+              <ChevronLeft className="h-[18px] w-[18px]" />
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
+            <h1 className="viewer-title truncate text-[15px] font-semibold leading-tight tracking-tight sm:text-[16px]">壁纸查看器</h1>
+            <p className="text-[11px] leading-tight" style={{ color: "var(--v-muted)" }}>
+              {projects.length > 0 ? `${projects.length} 张壁纸` : "还没有壁纸"}
+              {versionLabel && <span data-viewer-build> · {versionLabel}</span>}
+            </p>
+          </div>
+          <div className="viewer-seg" role="group" aria-label="显示方式">
+            <button data-on={!isList} onClick={() => setLayout("grid")} aria-label="网格显示" aria-pressed={!isList}>
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+            <button data-on={isList} onClick={() => setLayout("list")} aria-label="列表显示" aria-pressed={isList}>
+              <List className="h-4 w-4" />
+            </button>
+          </div>
+          <button
+            className="viewer-icon-btn"
+            data-on={showSettings}
+            onClick={() => setShowSettings((v) => !v)}
+            aria-label="设置"
+            aria-expanded={showSettings}
+          >
+            <Settings className="h-[18px] w-[18px]" />
+          </button>
+          <button className="viewer-import-btn" onClick={() => zipInputRef.current?.click()} disabled={importing}>
+            {importing ? <LoaderCircle className="h-[18px] w-[18px] animate-spin" /> : <Plus className="h-4 w-4" strokeWidth={2.6} />}
+            {importing ? "导入中" : "导入"}
+          </button>
+          <input
+            ref={zipInputRef}
+            type="file"
+            accept=".zip,.tendies,.tendiesx,.tendiex"
+            className="hidden"
+            onChange={handleZipChange}
+          />
         </div>
-      ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-          {projects.map((project) => {
-            const url = thumbUrls[project.id];
-            return (
-              <Card
+      </header>
+
+      <main
+        className="mx-auto w-full max-w-[1180px] px-2.5 pt-1.5 sm:px-4"
+        style={{ paddingBottom: "calc(18px + env(safe-area-inset-bottom))" }}
+      >
+        {showSettings && (
+          <section className="viewer-glass mb-2 rounded-[14px] p-2" aria-label="设置">
+            <label className="flex items-center gap-2">
+              <span className="shrink-0 text-[12px] font-medium">保存视频目录</span>
+              <input
+                type="text"
+                value={saveDir}
+                onChange={(e) => saveSaveDir(e.target.value)}
+                className="viewer-input min-w-0 flex-1 rounded-full px-2.5 py-1 text-[12px]"
+                placeholder="预览视频"
+              />
+            </label>
+            <p className="mt-1 text-[10px] leading-relaxed" style={{ color: "var(--v-muted)" }}>
+              {fromProjects ? "保存预览视频时直接存到手机“文件”→“我的 iPhone”→“壁纸坊”→这个文件夹里，不再每次弹分享单。改个名字就是换个文件夹。" : "保存预览视频时直接存到手机“文件”→“我的 iPhone”→“壁纸查看器”→这个文件夹里，不再每次弹分享单。改个名字就是换个文件夹。"}
+            </p>
+          </section>
+        )}
+
+        {(importing || importStatus) && (
+          <div className="viewer-glass mb-2 flex items-center gap-1.5 rounded-full px-2.5 py-1" role="status">
+            {importing && <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" style={{ color: "var(--v-accent)" }} />}
+            <p className="min-w-0 truncate text-[13px]">{importStatus || "正在导入…"}</p>
+          </div>
+        )}
+        {error && (
+          <div
+            className="mb-2 flex items-center gap-1.5 rounded-full px-2.5 py-1"
+            role="alert"
+            style={{ background: "rgba(255,69,58,0.14)", border: "1px solid rgba(255,69,58,0.35)" }}
+          >
+            <TriangleAlert className="h-4 w-4 shrink-0" style={{ color: "#ff9d97" }} />
+            <p className="min-w-0 text-[13px]" style={{ color: "#ffd7d4" }}>{error}</p>
+          </div>
+        )}
+
+        {projects.length === 0 ? (
+          <div className="flex flex-col items-center px-6 py-12 text-center">
+            <div className="viewer-glass flex h-[60px] w-[60px] items-center justify-center rounded-[18px]">
+              <Images className="h-7 w-7" style={{ color: "var(--v-accent)" }} strokeWidth={1.6} />
+            </div>
+            <p className="mt-3.5 text-[16px] font-semibold">还没有壁纸</p>
+            <p className="mt-1.5 max-w-[300px] text-[13px] leading-relaxed" style={{ color: "var(--v-muted)" }}>
+              点右上角“导入”，选一个装满壁纸包的 zip，导入后点任意一张就能看它的锁屏效果。
+            </p>
+            <button className="viewer-import-btn mt-4" onClick={() => zipInputRef.current?.click()} disabled={importing}>
+              <Plus className="h-4 w-4" strokeWidth={2.6} />
+              导入壁纸包
+            </button>
+          </div>
+        ) : isList ? (
+          /* 列表：文件名第一、日期第二，一行紧凑扫得清；小竖图只作辅助识别。 */
+          <div
+            className="mx-auto w-full max-w-[760px] overflow-hidden rounded-[16px]"
+            style={{ background: "rgba(255,255,255,0.035)", border: "1px solid var(--v-line)" }}
+          >
+            {projects.map((project, i) => (
+              <div
                 key={project.id}
                 ref={(el) => observeCard(el, project)}
-                data-project-id={project.id}
-                className="relative p-0 cursor-pointer select-none"
-                style={{ touchAction: "pan-y" }}
-                onTouchStart={(e) => onCardTouchStart(e, project)}
-                onTouchMove={(e) => onCardTouchMove(e, project)}
-                onTouchEnd={() => onCardTouchEnd(project)}
-                onClick={() => {
-                  // 上滑刚结束别当成点开（只拦被滑过的那张）。
-                  if (justSwipedIdRef.current === project.id) { justSwipedIdRef.current = null; return; }
-                  window.location.href = `/editor/${project.id}?view=1`;
+                {...swipeProps(project)}
+                className="viewer-row relative flex h-[46px] cursor-pointer select-none items-center gap-2 px-2"
+                style={{
+                  touchAction: "pan-y",
+                  animationDelay: `${Math.min(i, 12) * 28}ms`,
+                  borderTop: i === 0 ? undefined : "1px solid rgba(255,255,255,0.06)",
                 }}
               >
-                <CardContent className="p-2">
-                  <div className="mb-1.5 overflow-hidden rounded-md border bg-black">
-                    <AspectRatio ratio={4 / 3}>
-                      {url ? (
-                        <img src={url} alt={project.name} draggable={false} className="w-full h-full object-cover" loading="lazy" />
-                      ) : (
-                        <div className="w-full h-full bg-neutral-900" />
-                      )}
-                    </AspectRatio>
-                  </div>
-                  <h3 className="font-medium text-sm block truncate" title={project.name}>
+                <div className="relative h-[38px] w-[22px] shrink-0 overflow-hidden rounded-[7px]" style={{ boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.14)" }}>
+                  {thumbView(project, false)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-medium leading-snug" title={project.name}>{project.name}</p>
+                  <p className="text-[11px] leading-snug" style={{ color: "var(--v-muted)" }}>{formatViewerDate(project.createdAt)}</p>
+                </div>
+                <ChevronRight className="h-[18px] w-[18px] shrink-0" style={{ color: "var(--v-faint)" }} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          /* 网格：竖版手机比例大卡，整张壁纸看得全，名字压在图底渐变上。 */
+          <div className="grid grid-cols-2 gap-2 min-[640px]:grid-cols-3 min-[820px]:grid-cols-4 min-[1100px]:grid-cols-5 sm:gap-2.5">
+            {projects.map((project, i) => (
+              <div
+                key={project.id}
+                ref={(el) => observeCard(el, project)}
+                {...swipeProps(project)}
+                className="viewer-card relative aspect-[9/16] cursor-pointer select-none overflow-hidden bg-[#12161f]"
+                style={{ touchAction: "pan-y", animationDelay: `${Math.min(i, 12) * 36}ms` }}
+              >
+                {thumbView(project, true)}
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 px-2 pb-1.5 pt-5"
+                  style={{ background: "linear-gradient(180deg, transparent, rgba(4,7,12,0.72))" }}
+                >
+                  <p className="truncate text-[13px] font-medium leading-snug text-white" title={project.name} style={{ textShadow: "0 1px 8px rgba(0,0,0,0.55)" }}>
                     {project.name}
-                  </h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {new Date(project.createdAt).toLocaleDateString()}
                   </p>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+                  <p className="text-[10px] leading-snug" style={{ color: "rgba(235,242,250,0.72)" }}>
+                    {formatViewerDate(project.createdAt)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
     </div>
   );
 }

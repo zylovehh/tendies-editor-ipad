@@ -124,8 +124,8 @@ export function LocalWallpapersGrid() {
       const buf = await blob.arrayBuffer()
       const out = new Blob([buf], { type: "application/octet-stream" })
       downloadBlob(out, `${safeFileName(project.name)}.tendies`)
-      // App 里跑的是 cap://，浏览器里是 http(s)：文案按地方说清楚。
-      const inEditorApp = typeof window !== "undefined" && window.location.protocol === "cap:"
+      // App 里有原生桥、浏览器里没有：文案按地方说清楚（别按协议名判断，换 origin 后协议名会变）。
+      const inEditorApp = typeof window !== "undefined" && !!(window as any).webkit?.messageHandlers?.tendiesLocal
       toast({
         title: "正在传给壁纸匣",
         description: inEditorApp

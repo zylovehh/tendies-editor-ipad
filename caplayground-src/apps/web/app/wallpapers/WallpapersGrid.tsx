@@ -106,7 +106,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
         createdAt: new Date().toISOString(),
         width,
         height,
-        gyroEnabled: !!tendies.wallpaper,
+        gyroEnabled: !!tendies.wallpaper || !!tendies.depthSignal,
       })
       const folder = `${name}.ca`
       const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`
@@ -133,7 +133,8 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
           doc.states,
           doc.stateOverrides,
           doc.stateTransitions,
-          doc.wallpaperParallaxGroups
+          doc.wallpaperParallaxGroups,
+          docName === 'Background' ? 'Background' : docName === 'Floating' ? 'Floating' : undefined
         )
       }
 
@@ -236,8 +237,8 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       a.remove()
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000)
 
-      // App 里跑的是 cap://，浏览器里是 http(s)：文案按地方说清楚。
-      const inEditorApp = typeof window !== 'undefined' && window.location.protocol === 'cap:'
+      // App 里有原生桥、浏览器里没有：文案按地方说清楚（别按协议名判断，换 origin 后协议名会变）。
+      const inEditorApp = typeof window !== 'undefined' && !!(window as any).webkit?.messageHandlers?.tendiesLocal
       toast({
         title: '正在传给壁纸匣',
         description: inEditorApp

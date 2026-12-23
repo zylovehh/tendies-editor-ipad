@@ -37,6 +37,9 @@ export type EffectScheme = {
   label: string;
   // 一句话说明，列表里显示在名字下面。
   description: string;
+  // 加上时默认带上滑进度（动画跟着手指走、不循环）。不写时：导入的特效
+  // 默认带，内置的默认不带（雨滴这类环境特效本来就该一直下）。
+  progressByDefault?: boolean;
   // 生成特效：输入画布尺寸 + 工具箱，返回要加进文档的东西。
   // 注意：方案文件里不要自己 import 项目里的模块（运行时导入的方案文件解析不了
   // @/ 开头的路径），要用的画布工具都在 helpers 里。

@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Crosshair } from "lucide-react";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 type XY = { x: number; y: number };
 
@@ -88,14 +89,35 @@ export default function GyroControls({
     return () => window.removeEventListener('deviceorientation', handleOrientation);
   }, [controlMode, deviceSupported, setXY]);
 
+  // 陀螺仪面板原大小放右边检查器位置（用户 2026-12-23 定），不遮画布：
+  // portal 进检查器栏，居中盖在检查器上，关掉陀螺仪检查器原样恢复。
+  // 检查器栏没开（手机竖屏/右栏收起）时没处放，退回画布右下角。
+  const [inspectorPane, setInspectorPane] = useState<HTMLElement | null>(null);
+  const [paneChecked, setPaneChecked] = useState(false);
+  useLayoutEffect(() => {
+    const find = () => {
+      const pane = document.querySelector<HTMLElement>("[data-inspector-pane]");
+      setInspectorPane((prev) => (prev === pane ? prev : pane));
+      setPaneChecked(true);
+    };
+    find();
+    const mo = new MutationObserver(find);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
   const sensitivity = 50;
   const rotateX = useMemo(() => clamp((-xy.y) * sensitivity, -sensitivity, sensitivity), [xy.y]);
   const rotateY = useMemo(() => clamp((-xy.x) * sensitivity, -sensitivity, sensitivity), [xy.x]);
 
-  return (
+  if (!paneChecked) return null;
+  const panel = (
     <div
+      data-gyro-controls
       className={
-        "caplay-glass absolute flex flex-col bottom-2 left-2 z-10 gap-3 px-3 py-3 shadow-sm"
+        inspectorPane
+          ? "absolute left-1/2 top-1/2 z-20 flex max-h-[calc(100%-16px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md px-2.5 py-2 shadow-sm"
+          : "absolute flex flex-col bottom-2 right-2 z-10 gap-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md px-2.5 py-2 shadow-sm"
       }
     >
       <div className="flex gap-1">
@@ -103,7 +125,7 @@ export default function GyroControls({
           size="sm"
           variant={controlMode === 'grid' ? 'default' : 'outline'}
           onClick={() => setControlMode('grid')}
-          className="flex-1 h-7 text-[11px]"
+          className="flex-1 h-6 px-1.5 text-[11px]"
         >
           网格
         </Button>
@@ -111,7 +133,7 @@ export default function GyroControls({
           size="sm"
           variant={controlMode === 'phone' ? 'default' : 'outline'}
           onClick={() => setControlMode('phone')}
-          className="flex-1 h-7 text-[11px]"
+          className="flex-1 h-6 px-1.5 text-[11px]"
         >
           手机
         </Button>
@@ -126,14 +148,14 @@ export default function GyroControls({
                 setControlMode('device');
               }
             }}
-            className="flex-1 h-7 text-[11px]"
+            className="flex-1 h-6 px-1.5 text-[11px]"
           >
             设备
           </Button>
         )}
       </div>
 
-      <div className="flex flex-col items-center justify-center" style={{ minHeight: 224 }}>
+      <div className="flex flex-col items-center justify-center" style={{ minHeight: 182 }}>
         {controlMode === 'grid' && (
           <Pad value={xy} onChange={setXY} />
         )}
@@ -154,6 +176,7 @@ export default function GyroControls({
       )}
     </div>
   );
+  return inspectorPane ? createPortal(panel, inspectorPane) : panel;
 }
 
 function Pad({

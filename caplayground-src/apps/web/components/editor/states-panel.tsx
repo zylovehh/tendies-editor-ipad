@@ -110,13 +110,13 @@ export function StatesPanel({ bare = false }: { bare?: boolean }) {
 
   const inner = (
     <>
-      <div className="flex items-center justify-between px-2 py-0.5 border-b shrink-0">
-        <div className="font-medium">状态</div>
+      <div className="flex items-center justify-between px-2 pt-0 pb-0 border-b shrink-0 -mt-0.5">
+        <div className="font-medium text-[11px] leading-4">状态</div>
         <div className="flex items-center gap-2">
           <Dialog open={viewAllOpen} onOpenChange={setViewAllOpen}>
             <DialogTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-7 px-2">
-                <Eye className="h-3.5 w-3.5 mr-1" />
+              <Button variant="ghost" size="sm" className="h-5 px-1 text-[11px] leading-4">
+                <Eye className="h-3 w-3 mr-0.5" />
                 查看全部
               </Button>
             </DialogTrigger>
@@ -179,8 +179,8 @@ export function StatesPanel({ bare = false }: { bare?: boolean }) {
           {!gyroEnabled && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7">
-                  <Settings className="h-4 w-4" />
+                <Button variant="ghost" size="icon" className="h-5 w-5">
+                  <Settings className="h-3.5 w-3.5" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64 p-2">
@@ -207,11 +207,11 @@ export function StatesPanel({ bare = false }: { bare?: boolean }) {
               选中只加深底色 + 加粗描边，看着是一套按钮。
               按钮多了整区能上下滑：网格是限高滚动区（flex-1 min-h-0 + overflow-y-auto），
               浅色/深色拆分出 7 个按钮、滑到底也能点到 Sleep Dark。 */}
-          <div className="grid grid-cols-2 auto-rows-min gap-1.5 p-1 overflow-y-auto overscroll-contain flex-1 min-h-0 content-start" style={{ touchAction: 'pan-y', WebkitOverflowScrolling: 'touch', alignContent: 'start' }}>
+          <div className="grid grid-cols-2 auto-rows-min gap-1 p-1 pt-0.5 overflow-y-auto overscroll-contain flex-1 min-h-0 content-start" style={{ touchAction: 'pan-y', WebkitOverflowScrolling: 'touch', alignContent: 'start' }}>
             {/* base state */}
             <button
               type="button"
-              className={`text-center text-xs px-2 py-1 rounded-md truncate select-none border ${active === '基础状态' ? 'bg-accent/60 border-accent/80 ring-1 ring-accent/60' : 'bg-muted/60 border-border/60 hover:bg-muted/80'}`}
+              className={`text-center text-[11px] leading-4 px-1.5 py-0.5 rounded-md truncate select-none border ${active === '基础状态' ? 'bg-accent/60 border-accent/80 ring-1 ring-accent/60' : 'bg-muted/60 border-border/60 hover:bg-muted/80'}`}
               onClick={() => setActiveState('基础状态')}
             >
               基础状态
@@ -220,7 +220,7 @@ export function StatesPanel({ bare = false }: { bare?: boolean }) {
               <button
                 key={s}
                 type="button"
-                className={`text-center text-xs px-2 py-1 rounded-md truncate border ${active === s ? 'bg-accent/60 border-accent/80 ring-1 ring-accent/60' : 'bg-muted/60 border-border/60 hover:bg-muted/80'}`}
+                className={`text-center text-[11px] leading-4 px-1.5 py-0.5 rounded-md truncate border ${active === s ? 'bg-accent/60 border-accent/80 ring-1 ring-accent/60' : 'bg-muted/60 border-border/60 hover:bg-muted/80'}`}
                 onClick={() => setActiveState(s as any)}
               >
                 {stateLabel(s)}
