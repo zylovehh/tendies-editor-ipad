@@ -39,11 +39,16 @@ struct TendiesEditorApp: App {
     @StateObject private var incomingFile = IncomingFileStore()
     // 检查更新：启动自动查和网页设置页手动查共用同一个 store（见 WebView.swift 的 tendiesUpdate 桥）。
     @StateObject private var updateStore = UpdateCheckStore()
+    // 版本牌只留主页（哥哥 2026-12-24 定）：原生浮层按网页当前页面显隐，
+    // 进编辑器/预览就收起，回主页再出现。页面由 WebView 观察 URL 回报。
+    @State private var showVersionPlate = true
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            WebView(incomingFile: incomingFile, updateStore: updateStore)
+            WebView(incomingFile: incomingFile, updateStore: updateStore, onHomePageChange: { isHome in
+                    if showVersionPlate != isHome { showVersionPlate = isHome }
+                })
                 .ignoresSafeArea(.all, edges: .all)
                 .onOpenURL { url in
                     incomingFile.handleIncomingURL(url)
@@ -69,6 +74,7 @@ struct TendiesEditorApp: App {
                 // 同位置同大小，不多挡画面）。装的是哪一版、覆盖装有没有
                 // 真替换，一眼分清；网页跑旧缓存时牌子仍是新版的号。
                 .overlay(alignment: .bottomTrailing) {
+                    if showVersionPlate {
                     Text("壁纸坊 \(UpdateChecker.localTag) (\(UpdateChecker.localBuild))")
                         .font(.system(size: 11))
                         .foregroundStyle(.white)
@@ -78,6 +84,7 @@ struct TendiesEditorApp: App {
                         .padding(.trailing, 10)
                         .padding(.bottom, 10)
                         .allowsHitTesting(false)
+                    }
                 }
                 // 小屏开大字体时外层原生界面（更新弹窗、版本牌）不被撑爆：
                 // 字号封顶，和壁纸匣/令牌助手/查看器一致。网页编辑界面不受影响。
@@ -214,14 +221,14 @@ enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return "V" + v
         }
-        return "V1.1.8"
+        return "V1.1.9"
     }
     /// build 号同样读 Info.plist（CFBundleVersion），版本牌带上它，
     /// 同版本号重编的包也能一眼分清装的是哪一编。
     static var localBuild: String {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
     }
-    static let localNumber = 1.131
+    static let localNumber = 1.132
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!
@@ -235,6 +242,23 @@ enum UpdateChecker {
 
     /// 版本号转整数码：1.120→1120。Double 直接比会出浮点误差，先 round 再比整数码就没这个毛病。
     static func versionCode(_ number: Double) -> Int { Int(round(number * 1000)) }
+
+    /// 版本号语义比较："V1.1.9" > "V1.1.8" 才算新；相等或更旧都不算。
+    /// 解析不了的号按不新处理，宁可不弹也不误弹同版本更新。
+    static func isNewerTag(_ remote: String, than local: String) -> Bool {
+        func parts(_ tag: String) -> [Int]? {
+            let body = tag.hasPrefix("V") || tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+            let nums = body.split(separator: ".").map { Int($0) }
+            return nums.contains(nil) || nums.isEmpty ? nil : nums.compactMap { $0 }
+        }
+        guard let r = parts(remote), let l = parts(local) else { return false }
+        for i in 0..<max(r.count, l.count) {
+            let rv = i < r.count ? r[i] : 0
+            let lv = i < l.count ? l[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
+    }
 
     /// 拉 version.json，比版本号。几条线路都拉不到就报 failed（调用方决定要不要提示）。
     /// 每条线路 15 秒超时 + 时间戳破缓存（不然 CDN 缓存的旧 version.json 会让新版查不出来）。
@@ -250,7 +274,12 @@ enum UpdateChecker {
                 let file = try JSONDecoder().decode(VersionFile.self, from: data)
                 MirrorConfig.save(proxy: file.mirrors?.proxy, cdn: file.mirrors?.cdn)
                 guard let section = file.editor else { return .upToDate }
-                if versionCode(section.number) > versionCode(localNumber) {
+                // 同版本不提示更新（2026-12-24 哥哥截图：当前 V1.1.8、最新
+                // V1.1.8 还弹保存安装包）。根子是旧壳 localNumber 没跟上
+                // version.json，单比 number 会误判；现在版本号语义比较和
+                // number 两个都大于本版才算有新版，任一不大于就是已是最新。
+                if isNewerTag(section.tag, than: localTag)
+                    && versionCode(section.number) > versionCode(localNumber) {
                     return .available(RemoteVersion(tag: section.tag, number: section.number, url: file.url ?? downloadPageURL.absoluteString, ipa: section.ipa))
                 }
                 return .upToDate
@@ -363,6 +392,12 @@ struct EditorUpdateSheet: View {
                 .padding()
                 .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.1), lineWidth: 1))
+                if !UpdateChecker.isNewerTag(remote.tag, than: UpdateChecker.localTag) {
+                    // 同版本兜底：判定层已拦，这里再拦一道，只显示已是最新，
+                    // 不出下载按钮（哥哥 2026-12-24 定）。
+                    Text("已经是最新版了。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
                 // 下载：有直链就直下 IPA 再分享，没有就去下载页。
                 HStack {
                     Spacer()
@@ -390,6 +425,7 @@ struct EditorUpdateSheet: View {
                 } else {
                     Text("下的是未签名 IPA，保存或分享到签名工具里，签好再装。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
                 }
                 if let downloadError {
                     Text(downloadError).font(.caption).foregroundStyle(.red)

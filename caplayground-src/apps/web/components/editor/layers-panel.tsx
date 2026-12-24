@@ -482,8 +482,8 @@ export function LayersPanel({ bare = false }: { bare?: boolean }) {
         </Button>
         <Popover open={depthOpen} onOpenChange={setDepthOpen}>
           <PopoverTrigger asChild>
-            <Button size="sm" variant="default" className={topBtn} disabled={depthRunning}
-              title="先选一张图片，选前景靠上还是靠下，再生成深景">
+            <Button size="sm" variant={isGyro || depthRunning ? "default" : "ghost"} className={topBtn} disabled={depthRunning}
+              title="先选一张图片，选前景靠上还是靠下，再生成深景。按钮亮着才表示这个项目已有深景/陀螺仪">
               <Layers className={topIcon} /> 深景
             </Button>
           </PopoverTrigger>

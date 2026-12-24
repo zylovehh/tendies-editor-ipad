@@ -9,7 +9,7 @@ import { Slider } from "@/components/ui/slider";
 import { useEditor } from "../editor-context";
 import { useEffect, useMemo, useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SquareSlash, Box, Layers, Palette, Type, Image as ImageIcon, Play, PanelTop, PanelRight, Video, Smartphone, Tablet, TabletSmartphone, Blend, Cog, Filter, Droplets } from "lucide-react";
+import { SquareSlash, Box, Layers, Palette, Type, Image as ImageIcon, Play, PanelTop, PanelRight, Video, Smartphone, TabletSmartphone, Blend, Cog, Filter, Droplets } from "lucide-react";
 import type { VariantId } from "@/lib/dual-size-export";
 import { cn } from "@/lib/utils";
 import { useLocalStorage } from "@/hooks/use-local-storage";
@@ -330,13 +330,35 @@ export function Inspector() {
     window.dispatchEvent(new CustomEvent("caplay:variant-switch", { detail }));
     if (!detail.handled) setActiveVariant(id);
   };
-  const deviceDockItems: { id: VariantId; icon: typeof Smartphone; lines: [string, string?] }[] = [
-    { id: 'phone', icon: Smartphone, lines: ['手机'] },
-    { id: 'ipadPortrait', icon: Tablet, lines: ['iPad', '竖屏'] },
-    { id: 'ipadLandscape', icon: Tablet, lines: ['iPad', '横屏'] },
-    { id: 'duoOuter', icon: TabletSmartphone, lines: ['Duo', '外屏'] },
-    { id: 'duoInner', icon: TabletSmartphone, lines: ['Duo', '内屏'] },
+  // 设备切换只用图标不要字（哥哥 2026-12-24 定）：五种设备画五种形状，
+  // 手机窄高、iPad 竖宽一点、iPad 横躺下、Duo 外屏带折痕、Duo 内屏
+  // 展开两半；名字只留 aria-label 和长按提示，点按面积不缩小。
+  const deviceDockItems: { id: VariantId; label: string }[] = [
+    { id: 'phone', label: '手机' },
+    { id: 'ipadPortrait', label: 'iPad 竖屏' },
+    { id: 'ipadLandscape', label: 'iPad 横屏' },
+    { id: 'duoOuter', label: 'Duo 外屏' },
+    { id: 'duoInner', label: 'Duo 内屏' },
   ];
+  const deviceIcon = (id: VariantId) => {
+    const common = {
+      fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+      strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const,
+      viewBox: '0 0 24 24', className: 'h-5 w-5 shrink-0', 'aria-hidden': true,
+    };
+    switch (id) {
+      case 'phone':
+        return (<svg {...common}><rect x="7" y="2.5" width="10" height="19" rx="2" /><line x1="10.5" y1="18.5" x2="13.5" y2="18.5" /></svg>);
+      case 'ipadPortrait':
+        return (<svg {...common}><rect x="4.5" y="2.5" width="15" height="19" rx="2" /><line x1="10.5" y1="18.5" x2="13.5" y2="18.5" /></svg>);
+      case 'ipadLandscape':
+        return (<svg {...common}><rect x="2.5" y="4.5" width="19" height="15" rx="2" /><line x1="18.5" y1="10.5" x2="18.5" y2="13.5" /></svg>);
+      case 'duoOuter':
+        return (<svg {...common}><rect x="6" y="2.5" width="12" height="19" rx="2" /><line x1="12" y1="2.5" x2="12" y2="21.5" strokeDasharray="2.5 2.5" /></svg>);
+      case 'duoInner':
+        return (<svg {...common}><rect x="2.5" y="4" width="8.5" height="16" rx="1.5" /><rect x="13" y="4" width="8.5" height="16" rx="1.5" /></svg>);
+    }
+  };
 
   // 底部横排 dock 已移除，尺寸切换只走这里：按钮和竖列抽出来，
   // 选中图层/根图层/没选中三套检查器界面共用，哪种情况都有入口。
@@ -368,8 +390,7 @@ export function Inspector() {
   const deviceDockColumn = deviceDockVisible ? (
     <div data-inspector-device-dock className="flex shrink-0 flex-col items-center gap-1">
       {deviceDockItems.map((item) => {
-        const Icon = item.icon;
-        const label = item.lines.join(' ');
+        const label = item.label;
         return (
           <Tooltip key={item.id}>
             <TooltipTrigger asChild>
@@ -380,16 +401,13 @@ export function Inspector() {
                 aria-label={label}
                 aria-pressed={activeVariant === item.id}
                 className={cn(
-                  "caplay-pill flex min-h-[44px] w-8 shrink-0 flex-col items-center justify-center gap-0.5 px-0 py-1 text-[10px] leading-none",
+                  "caplay-pill flex min-h-[44px] w-9 shrink-0 items-center justify-center px-0 py-1",
                   activeVariant === item.id
-                    ? "bg-accent shadow-sm"
+                    ? "bg-accent text-green-600 shadow-sm dark:text-green-500"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                {item.lines.map((line) => (
-                  <span key={line} className="whitespace-nowrap">{line}</span>
-                ))}
+                {deviceIcon(item.id)}
               </button>
             </TooltipTrigger>
             <TooltipContent side="right">{label}</TooltipContent>

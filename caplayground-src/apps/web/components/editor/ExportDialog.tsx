@@ -379,7 +379,7 @@ export function ExportDialog() {
       // 原创发行标记：编辑器导出的都算原创，PNG 写文字块 + 包内登记编号（投稿不走这里）。
       await applyIssuanceMark(outputZip, baseName);
 
-      // 深景导出：标准 .tendies 建好后直接加深景两件套（渲染配置 + Clownfish 前缀），不加密，界面不动。
+      // 导出收尾：按本次身份重写清单；普通分层包不加深景两件套（无陀螺仪不声明），真陀螺仪走单文件。
       const finalZipBlob = await buildDepthTendiesBlob(outputZip, sizeSuffix, {
         identifier: exportNumber,
         name: nameSafe,

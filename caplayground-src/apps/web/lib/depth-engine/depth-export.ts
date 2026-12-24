@@ -1,16 +1,15 @@
-// 深景导出：标准 .tendies + 深景两件套（只改导出，不改界面）。
-// 由 ExportDialog.exportTendies 在生成 blob 前调用，对已建好的标准 .tendies zip 做两步变换：
-//   (a) 加入 versions/1/com.apple.posterkit.provider.instance.renderingConfiguration.plist
-//       （与 law 原文件字节一致，深景总开关 depthEffectDisabled=False）；
-//   (b) Floating .ca 目录改名加 Clownfish_ 前缀，并按本次导出的身份重写 Wallpaper.plist
-//       （XML 模板现拼，identifier/name/family 由调用方传入；无 Floating 目录时（如 gyro）跳过本步）。
+// 导出收尾：按本次导出身份重写 Wallpaper.plist；只有真深景才加深景两件套。
+// 旧版对每个分层包无条件加两件套（renderingConfiguration + Clownfish_ 前缀），
+// 无陀螺仪包再导入就被误判深景（2026-12-24 定案）。现在 depth=false（默认）
+// 只重写清单、Floating 不改名、不加渲染配置；depth=true 才做两件套。
+// 真陀螺仪走单文件结构（无 Floating），清单调用方已写好，这里不碰。
 // 不做 WALLIVE1 加密（加密由 ExportDialog 在拿到本模块产物后做，本模块只产标准 zip），
 // 产物保持标准 .tendies（STORE 压缩）。
 // 本模块不含任何密钥材料。
 import type JSZip from "jszip";
 import { IPHONE_SIZE_SUFFIX } from "@/lib/ca/wallpaper-size";
 
-// law 原文件 com.apple.posterkit.provider.instance.renderingConfiguration.plist（282 字节）
+// 深景渲染配置 com.apple.posterkit.provider.instance.renderingConfiguration.plist（282 字节）
 const RENDERING_PLIST_B64 =
   "YnBsaXN0MDDUAQIDBAUGFBdZJGFyY2hpdmVyWCRvYmplY3RzVCR0b3BYJHZlcnNpb25fEA9OU0tleWVkQXJjaGl2ZXKjBwgOVSRudWxs0wkKCwwNDVYkY2xhc3NfEBNkZXB0aEVmZmVjdERpc2FibGVkXxAVbW90aW9uRWZmZWN0c0Rpc2FibGVkgAII0g8QERJYJGNsYXNzZXNaJGNsYXNzbmFtZaISE18QHlBSUG9zdGVyUmVuZGVyaW5nQ29uZmlndXJhdGlvblhOU09iamVjdNEVFlRyb290gAESAAGGoAgRGyQpMkRITlVccoqMjZKbpqnK09bb3QAAAAAAAAEBAAAAAAAAABgAAAAAAAAAAAAAAAAAAADi";
 // 本次导出的壁纸身份（每次导出由调用方新生成，不写死）。
@@ -27,7 +26,7 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-// Wallpaper.plist（深景版，Floating 带 Clownfish_ 前缀）：
+// Wallpaper.plist（depth 时 Floating 带 Clownfish_ 前缀，普通版不带）：
 // iPhone 和 iPad 都走同一份 XML 模板，identifier/name/family 由调用方按本次导出传入；
 // 不再写死 7400/WWDC 2022（写死会导致系统拿内置 WWDC 2022 顶掉自定义图层）。
 // .ca 文件名跟导出身份走，不带旧布局痕迹。
@@ -35,7 +34,7 @@ function b64ToBytes(b64: string): Uint8Array {
 // 不写 wantsDeviceMotion：真机能动的分层深景包（哥特/伦敦）清单里没有这个键，
 // 分层倾斜深景靠画布分工+Clownfish_ 前缀+renderingConfiguration，
 // 这个键只属于单文件陀螺仪清单（dual-size-export 的 gyro 版）。
-function buildClownfishWallpaperPlist(sizeSuffix: string, identity: WallpaperIdentity): Uint8Array {
+function buildWallpaperPlist(sizeSuffix: string, identity: WallpaperIdentity, depth: boolean): Uint8Array {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -51,7 +50,7 @@ function buildClownfishWallpaperPlist(sizeSuffix: string, identity: WallpaperIde
         <key>backgroundAnimationFileName</key>
         <string>${identity.identifier}_${identity.family}_Background-${sizeSuffix}.ca</string>
         <key>floatingAnimationFileNameKey</key>
-        <string>Clownfish_${identity.identifier}_${identity.family}_Floating-${sizeSuffix}.ca</string>
+        <string>${depth ? 'Clownfish_' : ''}${identity.identifier}_${identity.family}_Floating-${sizeSuffix}.ca</string>
         <key>foregroundAnimationFileName</key>
         <string>${identity.identifier}_${identity.family}_Foreground-${sizeSuffix}.ca</string>
         <key>identifier</key>
@@ -106,15 +105,18 @@ export async function compressDepthPngs(zip: JSZip): Promise<void> {
   }
 }
 
-// 导出变换：标准 .tendies zip → 带深景两件套的标准 .tendies（DEFLATE 压缩，不加密）
-// sizeSuffix 不传时默认 iPhone（老行为）；iPad 画布导出时由 ExportDialog 传入。
+// 导出收尾变换（DEFLATE 压缩，不加密）：
+// sizeSuffix 不传时默认 iPhone；iPad 画布导出时由 ExportDialog 传入。
 // identity 为本次导出的唯一身份（调用方新生成），写进 Wallpaper.plist。
-// 双尺寸导出时包里有两个 .wallpaper 文件夹：两个 Floating 都改 Clownfish_ 前缀，
-// 两份 Wallpaper.plist 各按自己文件夹里的后缀重写；单套时跟原来一样只处理一份。
+// depth 只在真深景（分层深景结构）时传 true：加渲染配置 + Floating 改
+// Clownfish_ 前缀。普通分层包 depth=false，不声明深景，导入不再误显示。
+// 双尺寸导出时包里有两个 .wallpaper 文件夹，两份 Wallpaper.plist 各按
+// 自己文件夹里的后缀重写；单套时只处理一份。
 export async function buildDepthTendiesBlob(
   zip: JSZip,
   sizeSuffix: string = IPHONE_SIZE_SUFFIX,
   identity: WallpaperIdentity,
+  depth: boolean = false,
 ): Promise<Blob> {
   let versionsDir: string | null = null;
   const floatingDirs: string[] = [];
@@ -131,21 +133,21 @@ export async function buildDepthTendiesBlob(
   }
   if (!versionsDir) throw new Error("depth export: descriptor structure not found in tendies zip");
 
-  // (a) 渲染配置开关（与 law 原文件字节一致）：只给分层结构。
+  // (a) 渲染配置开关：只给真深景的分层结构，普通包不加。
   // 单文件陀螺仪（versions/0、wallpaper.ca，照蜘蛛侠）没有 Floating 目录，
   // 也不带这个文件，倾斜靠清单 wantsDeviceMotion + style 视差表。
-  if (floatingDirs.length > 0) {
+  if (depth && floatingDirs.length > 0) {
     zip.file(
       `${versionsDir}/com.apple.posterkit.provider.instance.renderingConfiguration.plist`,
       b64ToBytes(RENDERING_PLIST_B64),
     );
   }
 
-  // (b) 每个 Floating 改 Clownfish_ 前缀 + 每份 Wallpaper.plist 按自己文件夹的后缀重写
+  // (b) 真深景才把每个 Floating 改 Clownfish_ 前缀；Wallpaper.plist 两种都重写
   //       （XML 模板现拼，identifier/name/family 由调用方传入；仅非 gyro 结构有 Floating 时做）
   // 注意：JSZip 的 file() 会为中间目录建显式目录条目，改名时须连旧目录条目一起删，
   // 否则生成包里会残留空的旧 Floating 目录条目。
-  for (const floatingDir of floatingDirs) {
+  for (const floatingDir of depth ? floatingDirs : []) {
     const dirName = floatingDir.split("/").pop() as string;
     const newDir = floatingDir.slice(0, floatingDir.length - dirName.length) + "Clownfish_" + dirName;
     const moves: Array<{ oldPath: string; data: Uint8Array }> = [];
@@ -171,7 +173,7 @@ export async function buildDepthTendiesBlob(
     if (floatingDirs.length === 0) break;
     // 后缀从清单所在文件夹的名字里取（…-820w-1180h@2x~ipad.wallpaper），取不到就用调用方传的。
     const sm = wallpaperPlistPath.match(/-([^/]+)\.wallpaper\//);
-    zip.file(wallpaperPlistPath, buildClownfishWallpaperPlist(sm ? sm[1] : sizeSuffix, identity));
+    zip.file(wallpaperPlistPath, buildWallpaperPlist(sm ? sm[1] : sizeSuffix, identity, depth));
   }
 
   // DEFLATE 打包（能动包就是这种压缩），不加密；STORE 会让包白大一截。

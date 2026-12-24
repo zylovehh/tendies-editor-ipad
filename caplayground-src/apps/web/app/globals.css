@@ -1010,8 +1010,8 @@ button {
   width: 17px;
   height: 17px;
 }
-/* 设备尺寸 dock 竖排在左边图标列下边：按钮要装下图标+两行小字，
-   不能被上面 28px 图标钮规则压扁。 */
+/* 设备尺寸 dock 竖排在左边图标列下边：只用图标不要字（哥哥 2026-12-24 定），
+   五种设备五种形状，按钮不能被上面 28px 图标钮规则压扁。 */
 [data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] {
   width: 32px !important;
   height: auto !important;
@@ -1019,14 +1019,12 @@ button {
   padding: 4px 0 !important;
   font-size: 10px;
 }
-/* 矮屏（手机横屏）dock 收紧：藏图标只留两行小字，五档全露不溢出。 */
+/* 矮屏（手机横屏）dock 收紧：图标-only 后更不能藏图标（藏了就成空钮），
+   只压按钮高度，五档全露不溢出。 */
 @media (max-height: 500px) {
   [data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] {
-    min-height: 30px !important;
+    min-height: 34px !important;
     padding: 2px 0 !important;
-  }
-  [data-tour-id="inspector"] .w-11 .caplay-pill[data-device-dock-item] svg {
-    display: none;
   }
 }
 

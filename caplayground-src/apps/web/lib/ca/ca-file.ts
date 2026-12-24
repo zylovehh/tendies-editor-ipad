@@ -721,8 +721,11 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   if (background) await normalizeImportedVideoLayers(background, width, height);
   if (wallpaper) await normalizeImportedVideoLayers(wallpaper, width, height);
 
-  // 深景/陀螺仪信号汇总（任一命中就算）：视差表非空、深景层自有属性、
-  // Clownfish_ 前缀目录、renderingConfiguration 文件、清单 wantsDeviceMotion。
+  // 深景/陀螺仪信号汇总：只认真信号——视差表非空、深景层自有属性、
+  // 清单 wantsDeviceMotion。Clownfish_ 前缀目录和 renderingConfiguration
+  // 文件只是深景开关两件套，旧版导出给每个分层包都加过，单独出现不能
+  // 证明有陀螺仪（2026-12-24 哥哥导入多张无陀螺仪包全误显示深景定案）：
+  // 拿它们当信号，无陀螺仪的分层包导入就被误判成深景/陀螺仪。
   let depthSignal = [floating, background, wallpaper].some(
     (b) => (b?.wallpaperParallaxGroups?.length ?? 0) > 0
   );
@@ -730,11 +733,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     const hasDepthLayer = (l: any): boolean =>
       !!l?.depthSettings || (l?.children || []).some(hasDepthLayer);
     depthSignal = [floating, background, wallpaper].some((b) => b?.root && hasDepthLayer(b.root));
-  }
-  if (!depthSignal) {
-    depthSignal = paths.some((p) =>
-      p.split('/').some((seg) => seg.startsWith('Clownfish_'))
-      || p.toLowerCase().endsWith('renderingconfiguration.plist'));
   }
   if (!depthSignal) {
     try {

@@ -34,6 +34,8 @@ import Combine
 struct WebView: UIViewRepresentable {
     @ObservedObject var incomingFile: IncomingFileStore
     @ObservedObject var updateStore: UpdateCheckStore
+    /// 当前是不是主页（项目页）：版本牌只留主页，编辑器/预览收起。
+    var onHomePageChange: ((Bool) -> Void)? = nil
 
     func makeUIView(context: Context) -> WKWebView {
         // 装好 App 先在本地文件夹里生成储存结构：Projects 目录 + meta/projects.json（空数组），
@@ -116,6 +118,7 @@ struct WebView: UIViewRepresentable {
         // 分享进来的文件由 Coordinator 转给网页：先记下 webView，再开始监听。
         context.coordinator.hostWebView = webView
         context.coordinator.startObservingIncomingFile()
+        context.coordinator.startObservingPage(webView: webView)
         return webView
     }
 
@@ -130,7 +133,7 @@ struct WebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(incomingFile: incomingFile, updateStore: updateStore)
+        Coordinator(incomingFile: incomingFile, updateStore: updateStore, onHomePageChange: onHomePageChange)
     }
 
     class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
@@ -143,13 +146,28 @@ struct WebView: UIViewRepresentable {
         weak var hostWebView: WKWebView?
         let incomingFile: IncomingFileStore
         let updateStore: UpdateCheckStore
+        var onHomePageChange: ((Bool) -> Void)?
+        private var urlObservation: NSKeyValueObservation?
         private var cancellables = Set<AnyCancellable>()
         private var observingIncomingFile = false
 
-        init(incomingFile: IncomingFileStore, updateStore: UpdateCheckStore) {
+        init(incomingFile: IncomingFileStore, updateStore: UpdateCheckStore,
+             onHomePageChange: ((Bool) -> Void)? = nil) {
             self.incomingFile = incomingFile
             self.updateStore = updateStore
+            self.onHomePageChange = onHomePageChange
             super.init()
+        }
+
+        /// 版本牌显隐：观察网页 URL，项目页（主页）显示，编辑器/预览等
+        /// 其他页面收起。单页应用里点卡进编辑器是 pushState 改 URL，
+        /// 不走 didFinish，所以用 KVO 盯 url 变化，整页跳转也覆盖。
+        func startObservingPage(webView: WKWebView) {
+            urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
+                let path = view.url?.path ?? ""
+                let isHome = path.isEmpty || path == "/" || path.contains("projects")
+                DispatchQueue.main.async { self?.onHomePageChange?(isHome) }
+            }
         }
 
         // MARK: - 换 origin 设置迁移（cap://app → capf://app，只跑一次）
