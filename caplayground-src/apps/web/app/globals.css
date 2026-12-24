@@ -1065,8 +1065,11 @@ button {
   position: absolute;
   inset: -7px -3px;
 }
-/* 右下角原生版本牌沉底浮在检查器上方：检查器底部留白，
-   最后一排按键滚到底也不被牌子挡住（牌子本身带 build、不可点）。 */
+/* 检查器通底（哥哥 2026-12-24 定）：版本牌已只留主页、编辑器不再显示，
+   旧的底部 36px 留白去掉，检查器贴到面板底边，不留空条。 */
 [data-inspector-pane] {
-  padding-bottom: 36px;
+  padding-bottom: 0;
+  height: 100%;
+  max-height: 100%;
+  align-self: stretch;
 }

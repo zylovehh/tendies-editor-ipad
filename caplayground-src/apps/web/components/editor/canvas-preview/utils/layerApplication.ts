@@ -65,7 +65,7 @@ export const applyOverrides = (
   };
   collectIdleWrappers(rootCopy as any[]);
   for (const o of list) {
-    if (idleWrapperIds.has(o.targetId) && o.keyPath !== 'speed' && o.keyPath !== 'zPosition') continue;
+    if (idleWrapperIds.has(o.targetId) && o.keyPath !== 'speed' && o.keyPath !== 'zPosition' && o.keyPath !== 'timeOffset') continue;
     const target = findById(rootCopy, o.targetId?.trim()) || findById(rootCopy, o.targetId);
     if (!target) continue;
     const kp = (o.keyPath || '').toLowerCase();
@@ -95,6 +95,11 @@ export const applyOverrides = (
       target.rotationX = v;
     } else if (kp === 'transform.rotation.y' && typeof v === 'number') {
       target.rotationY = v;
+    } else if (kp === 'timeoffset' && typeof v === 'number') {
+      // 时间轴外壳的稳态定格点（落雪太阳/云 Locked=0、Unlock=2）：
+      // 以前覆盖应用不认 timeOffset，全靠切换 toValue 反推，切换写法
+      // 对不上时解锁态还是 0，上滑太阳跳云不动。覆盖本身就是稳态值，直接认。
+      (target as any).timeOffset = v;
     } else if (kp === 'speed' && typeof v === 'number') {
       // 静止浮动锁屏/桌面开关就是外壳 speed 覆盖：预览也要认，
       // 不然关了桌面浮动，预览里还飘、跟真机对不上。

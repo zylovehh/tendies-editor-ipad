@@ -362,7 +362,7 @@ export default function EditorPage() {
                       aria-label="调整右栏宽度"
                     />
 
-                    <div data-inspector-pane className="caplay-glass relative min-h-0 flex-shrink-0 overflow-hidden" style={{ width: effRightWidth }}>
+                    <div data-inspector-pane className="caplay-glass relative h-full max-h-full min-h-0 flex-shrink-0 self-stretch overflow-hidden" style={{ width: effRightWidth }}>
                       <Inspector />
                     </div>
                   </>

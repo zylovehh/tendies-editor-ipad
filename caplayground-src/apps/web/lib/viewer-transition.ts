@@ -131,7 +131,11 @@ export function settledTimeOffsets(
     if (!toBase) continue;
     for (const el of t.elements || []) {
       if ((el.keyPath || "").toLowerCase() !== "timeoffset") continue;
-      const v = el.animation?.toValue;
+      // toValue 没有就用关键帧末值：关键帧写法的切换同样定稳态。
+      const vals = el.animation?.values as number[] | undefined;
+      const v = typeof el.animation?.toValue === "number"
+        ? el.animation.toValue
+        : (vals && vals.length ? vals[vals.length - 1] : undefined);
       if (typeof v !== "number") continue;
       const byTarget = (collected[el.targetId] ??= {});
       (byTarget[toBase] ??= []).push(v);

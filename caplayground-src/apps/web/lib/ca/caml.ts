@@ -50,7 +50,7 @@ export function parseStateTransitions(xml: string): CAStateTransitions {
         const elNodes = Array.from(elementsEl.getElementsByTagNameNS(CAML_NS, 'LKStateTransitionElement'));
         for (const en of elNodes) {
           const targetId = en.getAttribute('targetId') || '';
-          const keyPath = en.getAttribute('key') || '';
+          const keyPath = en.getAttribute('key') || en.getAttribute('keyPath') || '';
           let animation: any = undefined;
           const animEl = en.getElementsByTagNameNS(CAML_NS, 'animation')[0];
           if (animEl) {
@@ -80,8 +80,11 @@ export function parseStateTransitions(xml: string): CAStateTransitions {
             // 比奇堡的开箱切换就是这种（timeOffset 1→2），以前只读 <values>，这种全漏了。
             const readScalar = (tag: string): number | undefined => {
               const n = animEl.getElementsByTagNameNS(CAML_NS, tag)[0];
-              if (!n) return undefined;
-              const raw = n.getAttribute('value') ?? n.textContent ?? '';
+              // 两种写法都认：子元素 <fromValue value="0"/>（编辑器导出）和
+              // 属性 fromValue="0"（落雪这种手写包，真机认属性写法）。
+              // 只读子元素时属性写法的切换 from/to 全丢，导入上滑 scrub 不动。
+              const raw = n ? (n.getAttribute('value') ?? n.textContent ?? '') : (animEl.getAttribute(tag) ?? '');
+              if (raw === '') return undefined;
               const v = Number(raw);
               return Number.isFinite(v) ? v : undefined;
             };
