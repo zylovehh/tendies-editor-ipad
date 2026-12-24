@@ -172,8 +172,10 @@ export function serializeLayer(
   parts.push(`rotate(${rotZ || 0}deg)`);
   parts.push(`rotate(${rotY || 0}deg, 0, 1, 0)`);
   parts.push(`rotate(${rotX || 0}deg, 1, 0, 0)`);
-  if (layer.scale && layer.scale !== 1) {
-    parts.push(`scale(${layer.scale}, ${layer.scale}, 1)`);
+  const modelScaleX = (layer as any).scaleX ?? layer.scale ?? 1;
+  const modelScaleY = (layer as any).scaleY ?? layer.scale ?? 1;
+  if (modelScaleX !== 1 || modelScaleY !== 1) {
+    parts.push(`scale(${modelScaleX}, ${modelScaleY}, 1)`);
   }
   setAttr(el, 'transform', parts.join(' '));
   const explicitBgHex = (layer as any).backgroundColor as string | undefined;
@@ -560,10 +562,13 @@ export function serializeLayer(
         case 'cornerRadius': return l?.cornerRadius ?? 0;
         case 'zPosition': return l?.zPosition ?? 0;
         case 'transform.scale': case 'transform.scale.xy':
-        case 'transform.scale.x': case 'transform.scale.y':
           // 模型缩放写在图层 transform 里（折叠后人物缩放就在这），
           // 写死 1 会把缺态补成原尺寸，和预览对不上。
           return typeof l?.scale === 'number' ? l.scale : 1;
+        case 'transform.scale.x':
+          return typeof l?.scaleX === 'number' ? l.scaleX : (typeof l?.scale === 'number' ? l.scale : 1);
+        case 'transform.scale.y':
+          return typeof l?.scaleY === 'number' ? l.scaleY : (typeof l?.scale === 'number' ? l.scale : 1);
         case 'transform.rotation.z': return l?.rotation ?? 0;
         case 'transform.rotation.x': return l?.rotationX ?? 0;
         case 'transform.rotation.y': return l?.rotationY ?? 0;
@@ -672,7 +677,7 @@ export function serializeLayer(
         // 稀疏/密集关键帧单独改都没用；把元素命名 animation0/1/2/3、values 在
         // keyTimes 前、图层属性、图片存放位置等整套对齐伦敦后才滑）。
         // scrub（infinite=0）和视频 contents 循环保持原写法，不动已验通的路子。
-        const AMBIENT_KEYPATHS = ['position.x', 'position.y', 'transform.scale', 'transform.scale.xy', 'opacity'];
+        const AMBIENT_KEYPATHS = ['position.x', 'position.y', 'transform.scale', 'transform.scale.xy', 'transform.scale.x', 'transform.scale.y', 'opacity'];
         const isAmbientLoop = Number((anim as any).infinite ?? 1) === 1 && AMBIENT_KEYPATHS.includes(keyPath as string);
         if (isAmbientLoop && Array.isArray(anim.keyTimes) && anim.keyTimes.length === anim.values.length && anim.values.length > 1 && anim.values.length < 181) {
           // 密集烘焙：照伦敦一条动画 181 个数值，编辑器模型里仍存稀疏关键点。
@@ -781,7 +786,7 @@ export function serializeLayer(
             realEl.setAttribute('value', String(rad));
             valuesEl.appendChild(realEl);
           }
-        } else if (keyPath === 'transform.scale' || keyPath === 'transform.scale.xy') {
+        } else if (keyPath === 'transform.scale' || keyPath === 'transform.scale.xy' || keyPath === 'transform.scale.x' || keyPath === 'transform.scale.y' || keyPath === 'anchorPoint.x' || keyPath === 'anchorPoint.y') {
           // 缩放 scrub（花苞开花 0→1）：按 <real> 写，和导入那边的读法对应。
           for (const v of anim.values as Array<any>) {
             const n = Number(v);

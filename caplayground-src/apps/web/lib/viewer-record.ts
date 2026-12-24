@@ -207,6 +207,15 @@ function applyAnimationsToLayer(layer: AnyLayer, t: number): AnyLayer {
         if (typeof v === 'number') setProp({ scale: v });
         break;
       }
+      case 'transform.scale.x': {
+        if (typeof v === 'number') setProp({ scaleX: v } as any);
+        break;
+      }
+      case 'transform.scale.y': {
+        // 云回弹压扁就是 scale.y，录制不认的话预览视频里云不回弹。
+        if (typeof v === 'number') setProp({ scaleY: v } as any);
+        break;
+      }
       default:
         break;
     }
@@ -314,8 +323,10 @@ export function drawLayer(
   // transform.scale：图层的缩放倍数（兰叶花开锁屏 0.681），画的时候乘到尺寸上。
   // 之前没乘，图层一直按原尺寸画，状态里的缩放不起作用。
   const layerScale = typeof (layer as any).scale === 'number' ? (layer as any).scale : 1;
-  const w = (layer.size?.w ?? 0) * s * layerScale;
-  const h = (layer.size?.h ?? 0) * s * layerScale;
+  const layerScaleX = typeof (layer as any).scaleX === 'number' ? (layer as any).scaleX : layerScale;
+  const layerScaleY = typeof (layer as any).scaleY === 'number' ? (layer as any).scaleY : layerScale;
+  const w = (layer.size?.w ?? 0) * s * layerScaleX;
+  const h = (layer.size?.h ?? 0) * s * layerScaleY;
   const opacity = (layer as any).opacity ?? 1;
   const rotation = -((layer as any).rotation ?? 0) * (Math.PI / 180);
   // 视差：浮动层按 gyro 偏移，背景层不动（和编辑器里的视差方向一致）。

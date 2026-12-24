@@ -53,7 +53,58 @@ export type TendiesBundle = {
   // renderingConfiguration 任一命中。分层包没有 wallpaper.ca，只看
   // wallpaper 在不在会把深景包判成普通包（导回没深景）。
   depthSignal?: boolean;
+  // 导入时的原包字节（加密包已解密成 zip），导出「原样直通」直接用它打标，
+  // 场景数据一字不动；调用方存进项目存储 original.tendies。
+  originalBytes?: ArrayBuffer;
 };
+
+
+// 前景场景并进 floating 画布：编辑器没有单独前景画布，前景 .ca 不读
+// 就整层丢（落雪雪在前景、导入导出后雪没了定案；旧版 V1.1.2 有这段
+// 合并，后来网页重打包/源码同步时丢了）。图层追加到最后盖在最上面，
+// 状态覆盖/切换/资源一起并，只并图层不并覆盖的话前景时间轴的
+// timeOffset 覆盖没了、上滑 scrub 还是不动。
+function mergeForegroundIntoFloating(target: Omit<CAProjectBundle, 'project'>, fg: Omit<CAProjectBundle, 'project'>) {
+  const fgRoot = fg.root as AnyLayer;
+  const fgChildren = Array.isArray(fgRoot?.children) ? fgRoot.children : (fgRoot ? [fgRoot] : []);
+  if (!fgChildren.length) return;
+  const tRoot = target.root as AnyLayer;
+  tRoot.children = [
+    ...(Array.isArray(tRoot?.children) ? tRoot.children : (tRoot ? [tRoot] : [])),
+    ...fgChildren,
+  ];
+  for (const [k, v] of Object.entries(fg.assets || {})) {
+    if (!target.assets) target.assets = {};
+    if (!target.assets[k]) target.assets[k] = v;
+  }
+  const states = new Set([...(target.states || []), ...(fg.states || [])]);
+  target.states = [...states];
+  target.stateOverrides = target.stateOverrides || {};
+  for (const [state, list] of Object.entries(fg.stateOverrides || {})) {
+    const cur = target.stateOverrides[state] || (target.stateOverrides[state] = []);
+    const have = new Set(cur.map((o: any) => `${o.targetId}\n${o.keyPath}`));
+    for (const o of list as any[]) {
+      const key = `${o.targetId}\n${o.keyPath}`;
+      if (!have.has(key)) { cur.push(o); have.add(key); }
+    }
+  }
+  const transitions: any[] = [...(target.stateTransitions || [])];
+  for (const tr of (fg.stateTransitions || []) as any[]) {
+    const existing = transitions.find((t) => t.fromState === tr.fromState && t.toState === tr.toState);
+    if (existing) {
+      const have = new Set((existing.elements || []).map((e: any) => `${e.targetId}\n${e.keyPath}`));
+      existing.elements = [...(existing.elements || []), ...(tr.elements || []).filter((e: any) => !have.has(`${e.targetId}\n${e.keyPath}`))];
+    } else transitions.push(tr);
+  }
+  target.stateTransitions = transitions as any;
+  const groups = [...(target.wallpaperParallaxGroups || [])];
+  const gHave = new Set(groups.map((d: any) => `${d.layerName}\n${d.axis}\n${d.keyPath}`));
+  for (const d of fg.wallpaperParallaxGroups || []) {
+    const key = `${(d as any).layerName}\n${(d as any).axis}\n${(d as any).keyPath}`;
+    if (!gHave.has(key)) { groups.push(d); gHave.add(key); }
+  }
+  target.wallpaperParallaxGroups = groups;
+}
 
 // Import a .zip containing both Background.ca and Floating.ca. If both are not present, throw an error.
 export async function unpackDualCAZip(file: Blob): Promise<DualCABundle> {
@@ -149,6 +200,16 @@ export async function unpackDualCAZip(file: Blob): Promise<DualCABundle> {
 
   const floating = await readDoc(floatingDir);
   const background = await readDoc(backgroundDir);
+  const foregroundDir = (() => {
+    const candidate = paths.find((p) => p.toLowerCase().split('/').some(seg => seg.includes('foreground') && seg.endsWith('.ca')));
+    if (!candidate) return null;
+    const parts = candidate.split('/');
+    const idx = parts.findIndex(seg => seg.toLowerCase().includes('foreground') && seg.toLowerCase().endsWith('.ca'));
+    return idx < 0 ? null : parts.slice(0, idx + 1).join('/') + '/';
+  })();
+  if (foregroundDir && foregroundDir !== floatingDir && foregroundDir !== backgroundDir) {
+    try { mergeForegroundIntoFloating(floating, await readDoc(foregroundDir)); } catch { /* 前景读不出来不影响主画布导入 */ }
+  }
 
   const width = Math.max(0, (floating.root as AnyLayer)?.size?.w || (background.root as AnyLayer)?.size?.w || 390);
   const height = Math.max(0, (floating.root as AnyLayer)?.size?.h || (background.root as AnyLayer)?.size?.h || 844);
@@ -392,6 +453,8 @@ export async function packCA(bundle: CAProjectBundle): Promise<Blob> {
 export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(file);
+  // 原始文件字节留底（.ca 包存成 original.ca，不冒充完整 tendies，直通导出不认它）。
+  const originalBytes = await file.arrayBuffer();
 
   let indexXml = await zip.file(INDEX_XML_BASENAME)?.async('string');
   if (!indexXml) indexXml = await zip.file('Index.xml')?.async('string');
@@ -503,7 +566,7 @@ export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   // 视频图层收成帧存：帧数按上限截断、超画布的帧缩到画布像素、视频文件不存。
   await normalizeImportedVideoLayers({ root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups }, project.width, project.height);
 
-  return { project, root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups };
+  return { project, root, assets, states, stateOverrides, stateTransitions, wallpaperParallaxGroups, originalBytes };
 }
 
 export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
@@ -511,6 +574,8 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   const zipFile = await maybeDecryptWallive1(file);
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(zipFile);
+  // 原包字节留底：解密后的 zip 完整保留，导出直通模式直接用它（存进项目存储 original.tendies）。
+  const originalBytes = await zipFile.arrayBuffer();
 
   const paths = Object.keys(zip.files).map(p => p.replace(/\\/g, '/'));
 
@@ -525,6 +590,8 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   let floatingPath: string | null = null;
   let backgroundPath: string | null = null;
   let wallpaperPath: string | null = null;
+  // Wallpaper.plist 角色指派（foregroundAnimationFileName 等），比文件名猜测权威。
+  const plistRoles: { background?: string; floating?: string; foreground?: string } = {};
 
   try {
     const plistPath = paths.find(p => p.toLowerCase().endsWith('wallpaper.plist'));
@@ -564,6 +631,20 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
           if (idx < 0) return null;
           return parts.slice(0, idx + 1).join('/') + '/';
         };
+
+        const keyEls = Array.from(doc.getElementsByTagName('key')) as Element[];
+        for (const k of keyEls) {
+          const kt = (k.textContent || '').trim();
+          let role: 'background' | 'floating' | 'foreground' | null = null;
+          if (kt === 'backgroundAnimationFileName') role = 'background';
+          else if (kt === 'floatingAnimationFileNameKey') role = 'floating';
+          else if (kt === 'foregroundAnimationFileName') role = 'foreground';
+          if (!role) continue;
+          let vEl = k.nextElementSibling as Element | null;
+          while (vEl && vEl.tagName.toLowerCase() !== 'string') vEl = vEl.nextElementSibling as Element | null;
+          const txt = vEl?.textContent?.trim();
+          if (txt) plistRoles[role] = txt;
+        }
 
         const resolvedDirs: string[] = [];
         for (const caRef of caNames) {
@@ -626,6 +707,31 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   if (!floatingPath) floatingPath = findCAPath('floating');
   if (!backgroundPath) backgroundPath = findCAPath('background');
   if (!wallpaperPath) wallpaperPath = findCAPath('wallpaper.ca');
+
+  // 角色指派最后拍板；前景场景读出来并进 floating（见 mergeForegroundIntoFloating）。
+  const resolveRoleDir = (caRef?: string): string | null => {
+    if (!caRef) return null;
+    const base = caRef.replace(/\\/g, '/').split('/').pop() || caRef;
+    const candidate = paths.find((p) => p.toLowerCase().split('/').some(seg => seg === base.toLowerCase()));
+    if (!candidate) return null;
+    const parts = candidate.split('/');
+    const idx = parts.findIndex(seg => seg.toLowerCase() === base.toLowerCase());
+    return idx < 0 ? null : parts.slice(0, idx + 1).join('/') + '/';
+  };
+  backgroundPath = resolveRoleDir(plistRoles.background) || backgroundPath;
+  floatingPath = resolveRoleDir(plistRoles.floating) || floatingPath;
+  let foregroundPath = resolveRoleDir(plistRoles.foreground);
+  if (!foregroundPath) {
+    const candidate = paths.find((p) => p.toLowerCase().split('/').some(seg => seg.includes('foreground') && seg.endsWith('.ca')));
+    if (candidate) {
+      const parts = candidate.split('/');
+      const idx = parts.findIndex(seg => seg.toLowerCase().includes('foreground') && seg.toLowerCase().endsWith('.ca'));
+      if (idx >= 0) foregroundPath = parts.slice(0, idx + 1).join('/') + '/';
+    }
+  }
+  if (foregroundPath && (foregroundPath === floatingPath || foregroundPath === backgroundPath || foregroundPath === wallpaperPath)) {
+    foregroundPath = null;
+  }
 
   if (!floatingPath && !backgroundPath && !wallpaperPath) {
     throw new Error('TENDIES_MISSING_CA_FILES: No floating.ca, background.ca, or wallpaper.ca found');
@@ -707,9 +813,17 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     return { root, states, stateOverrides, stateTransitions, wallpaperParallaxGroups, assets };
   };
 
-  const floating = floatingPath ? await readCADir(floatingPath) : undefined;
+  let floating = floatingPath ? await readCADir(floatingPath) : undefined;
   const background = backgroundPath ? await readCADir(backgroundPath) : undefined;
   const wallpaper = wallpaperPath ? await readCADir(wallpaperPath) : undefined;
+  if (foregroundPath && !wallpaper) {
+    try {
+      const fg = await readCADir(foregroundPath);
+      if (floating) mergeForegroundIntoFloating(floating, fg);
+      else if (background) mergeForegroundIntoFloating(background, fg);
+      else floating = fg;
+    } catch { /* 前景读不出来不影响主画布导入 */ }
+  }
 
   const anyRoot = (floating?.root || background?.root || wallpaper?.root) as AnyLayer | undefined;
   const width = Math.max(0, anyRoot?.size?.w || 390);
@@ -751,5 +865,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     background,
     wallpaper,
     depthSignal,
+    originalBytes,
   };
 }

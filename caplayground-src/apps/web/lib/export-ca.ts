@@ -122,9 +122,11 @@ function buildTransitions(
       modelValue.set(`${l.id}\nbounds.size.height`, typeof anyL.size?.h === "number" ? anyL.size.h : 0);
       // 缩放/旋转模型值认图层自己的（折叠后人物缩放/旋转就在模型里），
       // 写死 1/0 会让缺态的过渡起止和属性组、预览对不上。
-      for (const kp of ["transform.scale", "transform.scale.xy", "transform.scale.x", "transform.scale.y"]) {
+      for (const kp of ["transform.scale", "transform.scale.xy"]) {
         modelValue.set(`${l.id}\n${kp}`, typeof anyL.scale === "number" ? anyL.scale : 1);
       }
+      modelValue.set(`${l.id}\ntransform.scale.x`, typeof anyL.scaleX === "number" ? anyL.scaleX : (typeof anyL.scale === "number" ? anyL.scale : 1));
+      modelValue.set(`${l.id}\ntransform.scale.y`, typeof anyL.scaleY === "number" ? anyL.scaleY : (typeof anyL.scale === "number" ? anyL.scale : 1));
       modelValue.set(`${l.id}\ntransform.rotation.z`, typeof anyL.rotation === "number" ? anyL.rotation : 0);
       modelValue.set(`${l.id}\ntransform.rotation.x`, typeof anyL.rotationX === "number" ? anyL.rotationX : 0);
       modelValue.set(`${l.id}\ntransform.rotation.y`, typeof anyL.rotationY === "number" ? anyL.rotationY : 0);

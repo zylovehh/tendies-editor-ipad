@@ -36,6 +36,10 @@ export function ExportDialog() {
   const [exportView, setExportView] = useState<"select" | "success">("select");
   const [exportFilename, setExportFilename] = useState("");
   const [exportLicense, setExportLicense] = useState<ExportLicense>("win97");
+  // 导出模式：原样直通（默认，导入时存了原包就用原包打标导出，场景数据一字不动）
+  // / 编辑导出（按当前编辑器图层重建）。没有原包时只有编辑导出可选。
+  const [exportMode, setExportMode] = useState<"passthrough" | "edit">("edit");
+  const [hasOriginal, setHasOriginal] = useState(false);
   // 导出前检查（D）：Duo 画布盖不住十字时先弹的提醒文案；null 表示没提醒。
   const [duoWarn, setDuoWarn] = useState<string | null>(null);
   const [duoPendingPlaintext, setDuoPendingPlaintext] = useState(false);
@@ -85,6 +89,30 @@ export function ExportDialog() {
       setExportFilename(doc.meta.name);
     }
   }, [exportOpen, doc?.meta.name]);
+
+  // 打开对话框时查一下项目里有没有导入时存下的原包（original.tendies）：
+  // 有就默认原样直通，没有就只有编辑导出可选。
+  useEffect(() => {
+    if (!exportOpen || !doc) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { nsLoadBytesIfExists } = await import("@/lib/native-storage");
+        const buf = await nsLoadBytesIfExists(doc.meta.id, "original.tendies");
+        if (cancelled) return;
+        const ok = !!buf && buf.byteLength > 0;
+        setHasOriginal(ok);
+        setExportMode(ok ? "passthrough" : "edit");
+      } catch {
+        if (!cancelled) {
+          setHasOriginal(false);
+          setExportMode("edit");
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportOpen, doc?.meta.id]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -269,6 +297,30 @@ export function ExportDialog() {
       const nameSafe = /[a-z0-9]/i.test(nameSafeRaw) ? nameSafeRaw : "Custom";
       // 下载文件名保留中文，只洗路径非法字符（包内标识仍用 nameSafe）。
       const fileName = baseName.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[-.\s]+|[-.\s]+$/g, "") || "wallpaper";
+
+      // 原样直通：直接用导入时的原包打标导出，场景数据一字不动。
+      if (exportMode === "passthrough" && hasOriginal) {
+        try {
+          const { buildPassthroughTendiesBlob } = await import("@/lib/export-project-tendies");
+          const blob = await buildPassthroughTendiesBlob(doc.meta.id, { plaintext });
+          if (blob) {
+            if (!(await tryNativeExport(blob, `${fileName}.tendies`))) return false;
+            toast({
+              title: "导出成功",
+              description: plaintext
+                ? `明文 Tendies 文件 "${nameSafe}.tendies" 已下载（原样直通，未加密）。`
+                : `Tendies 文件 "${nameSafe}.tendies" 已下载（原样直通）。`,
+            });
+            return true;
+          }
+          // 原包拿不到了（老项目/存储丢失）→ 回退重建链路并提示。
+          toast({ title: "原包已丢失", description: "找不到导入时的原始包，这次已改用编辑导出。" });
+        } catch (e) {
+          console.warn("Passthrough export failed, falling back to rebuild", e);
+          toast({ title: "原包导出失败", description: "原样直通没走通，这次已改用编辑导出。" });
+        }
+      }
+
       const { gyroDepthExportDoc } = await import("@/lib/project-json");
       // 深景/陀螺仪导单文件陀螺仪格式（照目录蜘蛛侠真机能动的包）：
       // BACKGROUND/FLOATING 合并进 wallpaper 文档、gyro 模板 versions/0、
@@ -423,6 +475,11 @@ export function ExportDialog() {
 
   const requestTendiesExport = async (base: string, plaintext: boolean) => {
     if (!doc) return;
+    // 原样直通不动图层，Duo 露黑边检查不适用，直接导。
+    if (exportMode === "passthrough" && hasOriginal) {
+      await runTendiesExport(base, plaintext);
+      return;
+    }
     const canvasW = (doc as any).meta?.width || 390;
     const canvasH = (doc as any).meta?.height || 844;
     const isGyro = ((doc as any).meta?.gyroEnabled ?? false) || !!(doc as any).docs?.wallpaper?.wallpaperParallaxGroups?.length;
@@ -519,6 +576,32 @@ export function ExportDialog() {
                       导出包带原创发行标记和版权声明。
                     </p>
                   </div>
+                  {/* 导出模式：导入时存了原包的项目才出现。默认原样直通，
+                    场景数据一字不动；明确选编辑导出才走重建链路。 */}
+                  {hasOriginal && (
+                    <div className="space-y-1">
+                      <Label htmlFor="export-mode">导出模式</Label>
+                      <Select
+                        value={exportMode}
+                        onValueChange={(value) =>
+                          setExportMode(value as "passthrough" | "edit")
+                        }
+                      >
+                        <SelectTrigger className="w-full" id="export-mode">
+                          <SelectValue placeholder="选择导出模式" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="passthrough">原样直通（推荐）</SelectItem>
+                          <SelectItem value="edit">编辑导出</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {exportMode === "passthrough"
+                          ? "直接用导入时的原始包打标导出，场景数据一字不动，编辑器没还原的层也在。"
+                          : "按当前编辑器里的图层重建导出；原包里有而编辑器没还原的部分会丢。"}
+                      </p>
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <Label htmlFor="export-license">许可</Label>
                     <Select
@@ -539,9 +622,9 @@ export function ExportDialog() {
                       本壁纸为原创作品，带发行标记。未经授权，请勿破解、AI 解密或提取、二次修改、传播或转售。
                     </p>
                   </div>
-                  {/* 导出尺寸手动勾选：只在 Tendies 且不止一套时出现；只列会打的套，
-                    没填图的空套不列。默认全勾上（跟以前全打一样），不勾的不打进包。 */}
-                  {allVariants.length > 1 && (
+                  {/* 导出尺寸手动勾选：只在编辑导出且不止一套时出现（原样直通不动图层，没有尺寸可挑）；
+                    只列会打的套，没填图的空套不列。默认全勾上（跟以前全打一样），不勾的不打进包。 */}
+                  {exportMode === "edit" && allVariants.length > 1 && (
                     <div className="space-y-1">
                       <Label>导出尺寸</Label>
                       <div className="space-y-2 rounded-md border px-3 py-2">

@@ -118,6 +118,9 @@ function LayerRendererInner({
   // 缩放动画（花苞 scrub 的 0→1）走老路算，不走 WAAPI：这里不读它，
   // 锁屏预览就一直是基准缩放 1，花全开着。transform.scale.xy 是同一路。
   const scale = animationOverrides['transform.scale'] ?? animationOverrides['transform.scale.xy'] ?? layer.scale;
+  // 非等比缩放（云回弹 scale.y 压扁）：动画值优先，其次模型 scaleX/scaleY，最后统一缩放。
+  const scaleX = animationOverrides['transform.scale.x'] ?? (layer as any).scaleX ?? scale ?? 1;
+  const scaleY = animationOverrides['transform.scale.y'] ?? (layer as any).scaleY ?? scale ?? 1;
 
   const isSelected = layer.id === current?.selectedId;
   const { isPlaying, seekVersion } = useTimelineControls();
@@ -187,7 +190,7 @@ function LayerRendererInner({
     `rotate(${(rotation ?? 0) * (nextUseYUp ? -1 : 1)}deg)`,
     `rotateY(${(rotationY ?? 0)}deg)`,
     `rotateX(${-(rotationX ?? 0)}deg)`,
-    `scale(${scale ?? 1})`,
+    `scale(${scaleX}, ${scaleY})`,
   ];
   const common: React.CSSProperties = {
     position: "absolute",

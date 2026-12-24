@@ -371,8 +371,14 @@ function parseLayerBase(el: Element): LayerBase {
 
   if (transformAttr && /scale\(/i.test(transformAttr)) {
     const scales = parseTransformScales(transformAttr);
-    // We use the x value to set the scale for simplicity, most of the wallpapers use the same scale for x and y
-    base.scale = scales.x;
+    if (scales.x === scales.y) {
+      base.scale = scales.x;
+    } else {
+      // 非等比缩放两个都存，只取 x 会把纵向压扁/拉长在往返里丢掉。
+      base.scale = 1;
+      base.scaleX = scales.x;
+      base.scaleY = scales.y;
+    }
   }
 
   const compositingFilter = directChildByTagNS(el, 'compositingFilter');
@@ -1045,7 +1051,7 @@ function parseCALayerAnimations(el: Element): Animations | undefined {
             const deg = ((Number.isFinite(rad) ? rad : 0) * 180) / Math.PI;
             vals.push(deg);
           }
-        } else if (kp === 'transform.scale' || kp === 'transform.scale.xy') {
+        } else if (kp === 'transform.scale' || kp === 'transform.scale.xy' || kp === 'transform.scale.x' || kp === 'transform.scale.y' || kp === 'anchorPoint.x' || kp === 'anchorPoint.y') {
           // 缩放 scrub：花苞开花的 0→1 就存在 <values> 的 <real> 里。
           // 旧代码没这个分支，值全丢、动画直接判死，导进编辑器锁屏就开花。
           const reals = Array.from(valuesNode.getElementsByTagNameNS(CAML_NS, 'real'));

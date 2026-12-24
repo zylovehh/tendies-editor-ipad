@@ -999,6 +999,10 @@ function ProjectsContent() {
     const height = Math.round(tendies.project.height);
 
     await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled: !!tendies.wallpaper || !!tendies.depthSignal });
+    // 原包原样存一份：导出「原样直通」直接用它打标，场景数据一字不动。存不下不影响导入。
+    if (tendies.originalBytes) {
+      try { await nsSave(id, "original.tendies", tendies.originalBytes); } catch { }
+    }
     const folder = `${name}.ca`;
     const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
     const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
@@ -1137,6 +1141,10 @@ function ProjectsContent() {
         || (dual ? ((dual.floating.wallpaperParallaxGroups?.length ?? 0) > 0 || (dual.background.wallpaperParallaxGroups?.length ?? 0) > 0 || hasDepthLayer(dual.floating.root) || hasDepthLayer(dual.background.root))
                  : ((bundle?.wallpaperParallaxGroups?.length ?? 0) > 0 || hasDepthLayer(bundle?.root)));
       await createProject({ id,name, createdAt: new Date().toISOString(), width, height, gyroEnabled });
+      // .ca 包的原始字节留底（存成 original.ca，不是完整 tendies，直通导出不认它）。
+      if (bundle?.originalBytes) {
+        try { await nsSave(id, "original.ca", bundle.originalBytes); } catch { }
+      }
 
       const mkCaml = async (layers: AnyLayer[]) => {
         const { serializeCAML } = await import('@/lib/ca/serialize/serializeCAML');
@@ -1312,6 +1320,12 @@ function ProjectsContent() {
         }
       }));
       await nsSaveVerified(id, "project.json", JSON.stringify(json));
+
+      // 原包原样存一份：导出「原样直通」直接用它打标，场景数据一字不动
+      //（与查看器分享同款机制）。存不下不影响导入，只是直通导出拿不到原包。
+      if (tendies.originalBytes) {
+        try { await nsSave(id, "original.tendies", tendies.originalBytes); } catch { }
+      }
 
       const idbList = await listProjects();
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));

@@ -85,6 +85,10 @@ export const applyOverrides = (
     } else if (kp === 'transform.scale' && typeof v === 'number') {
       // 状态里的 transform.scale（比如兰叶花开锁屏 0.681）：之前没接，图层一直按原尺寸画。
       target.scale = v;
+    } else if (kp === 'transform.scale.x' && typeof v === 'number') {
+      (target as any).scaleX = v;
+    } else if (kp === 'transform.scale.y' && typeof v === 'number') {
+      (target as any).scaleY = v;
     } else if ((kp === 'transform.rotation' || kp === 'transform.rotation.z') && typeof v === 'number') {
       target.rotation = v;
     } else if (kp === 'transform.rotation.x' && typeof v === 'number') {

@@ -23,6 +23,10 @@ export type LayerBase = {
   zPosition?: number;
   size: Size;
   scale?: number;
+  // 非等比缩放（transform scale(x,y) 里 x≠y，或 scale.x/scale.y 动画）：
+  // 只存 scale 会把纵向压扁/拉长丢掉（落雪云回弹 scale.y 导出丢失定案）。
+  scaleX?: number;
+  scaleY?: number;
   // 内容图像素倍率（contentsScale）：图层内容图的像素是点尺寸的几倍。
   // 视频帧清晰度：标准 1 倍存画布像素、高清 3 倍存 3 倍像素；导出时写进 CAML
   //（关羽包同款：视频图层 bounds 390×844 点、帧图 1170×2532、contentsScale=3），
@@ -295,6 +299,8 @@ export type CAProjectBundle = {
   stateOverrides?: CAStateOverrides;
   stateTransitions?: CAStateTransitions;
   wallpaperParallaxGroups?: GyroParallaxDictionary[];
+  // 导入时的原始文件字节留底（.ca 包存成 original.ca），导出侧不拿它直通。
+  originalBytes?: ArrayBuffer;
 };
 
 export type KeyPath =
@@ -308,6 +314,8 @@ export type KeyPath =
   | 'transform.rotation.z'
   | 'transform.scale'
   | 'transform.scale.xy'
+  | 'transform.scale.x'
+  | 'transform.scale.y'
   | 'opacity'
   | 'bounds'
   | 'anchorPoint.x'

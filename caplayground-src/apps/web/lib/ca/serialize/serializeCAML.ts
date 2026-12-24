@@ -112,6 +112,12 @@ export function serializeCAML(
           case "transform.scale.xy":
             defaultVal = layerIndex[override.targetId].scale ?? 1;
             break;
+          case "transform.scale.x":
+            defaultVal = (layerIndex[override.targetId] as any).scaleX ?? layerIndex[override.targetId].scale ?? 1;
+            break;
+          case "transform.scale.y":
+            defaultVal = (layerIndex[override.targetId] as any).scaleY ?? layerIndex[override.targetId].scale ?? 1;
+            break;
           case "transform.rotation.z":
             defaultVal = layerIndex[override.targetId].rotation ?? 0;
             break;

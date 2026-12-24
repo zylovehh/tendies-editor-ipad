@@ -93,6 +93,10 @@ export function applyTransitionAt(
       (target as any).scale = v;
     } else if (kp === "transform.scale.xy") {
       (target as any).scale = v;
+    } else if (kp === "transform.scale.x") {
+      (target as any).scaleX = v;
+    } else if (kp === "transform.scale.y") {
+      (target as any).scaleY = v;
     } else if (kp === "transform.rotation" || kp === "transform.rotation.z") {
       // 切换里的旋转是弧度，图层模型里是角度
       (target as any).rotation = (v * 180) / Math.PI;

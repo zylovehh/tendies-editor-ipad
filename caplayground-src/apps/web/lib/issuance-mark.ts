@@ -103,18 +103,23 @@ function buildTextChunk(key: string, value: string, utf8 = false): Uint8Array {
 }
 
 // 读一张 PNG 里某个文字块的键和值；不是文字块返回 null。
-// tEXt：键\0值（Latin-1）；iTXt：键\0压缩标记\0压缩方式\0语言\0译名\0值（UTF-8）。
+// tEXt：键\0值（Latin-1）；iTXt：键\0压缩标记\0压缩方式\0语言\0译名\0值（UTF-8）；
+// zTXt：键\0压缩方式\0压缩数据——键能直接读，值是压缩的读不了（置空串），
+// 剥外来标记只看键名，值读不出来不影响。
 function readTextChunk(
   data: Uint8Array,
   type: string,
   start: number,
   end: number,
 ): { key: string; value: string } | null {
-  if (type !== "tEXt" && type !== "iTXt") return null;
+  if (type !== "tEXt" && type !== "iTXt" && type !== "zTXt") return null;
   const body = data.subarray(start, end);
   const nul = body.indexOf(0);
   if (nul < 0) return null;
   const key = new TextDecoder().decode(body.subarray(0, nul));
+  if (type === "zTXt") {
+    return { key, value: "" };
+  }
   if (type === "tEXt") {
     return { key, value: new TextDecoder("iso-8859-1").decode(body.subarray(nul + 1)) };
   }
@@ -170,6 +175,25 @@ function rebuildPng(
     offset += part.length;
   }
   return out;
+}
+
+// 是不是要摘掉的标记文字块（直通导出专用）：任何发行标记都摘（键名以
+// Issuance 结尾，咱家的和别家的都算），Copyright 文本块也一律摘——摘完
+// 马上打咱家的标，保证直通导出包只带自家标记，不带别家哈希。编辑导出
+// 的 markPngBytes 仍只摘自家标记、保留别家的，两条路别混。
+function isAnyMarkChunk(text: { key: string; value: string } | null): boolean {
+  if (!text) return false;
+  if (/Issuance$/.test(text.key)) return true;
+  if (text.key === "Copyright") return true;
+  return false;
+}
+
+// 只剥不插：摘掉图里所有发行标记（键名以 Issuance 结尾）和版权声明块，
+// 图片内容一字不动。直通导出先跑这个把外来标剥干净，再打自家标，
+// 保证自家编号的图片哈希是剥标后整图的哈希，不掺外来块的字节。
+export function stripPngMarks(data: Uint8Array): Uint8Array {
+  if (!isPng(data)) return data;
+  return rebuildPng(data, (_type, text) => !isAnyMarkChunk(text)) ?? data;
 }
 
 // 给一张 PNG 写发行标记 + 版权声明文字块：先摘掉咱们已有的旧标记
