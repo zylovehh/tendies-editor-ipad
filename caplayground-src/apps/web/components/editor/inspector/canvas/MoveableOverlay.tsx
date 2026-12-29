@@ -82,6 +82,7 @@ export function MoveableOverlay({
   // 吸附参考线按显示的画布尺寸画（当前尺寸），不是原文档的画布尺寸。
   const canvasW = (viewDoc ?? doc)?.meta.width ?? 390;
   const canvasH = (viewDoc ?? doc)?.meta.height ?? 844;
+  const resizeStartRef = useRef<{ displayW: number; displayH: number; baseW: number; baseH: number } | null>(null);
   const sx = viewScale?.sx ?? 1;
   const sy = viewScale?.sy ?? 1;
 
@@ -113,11 +114,9 @@ export function MoveableOverlay({
   // 老位置，松手就被动画拽回去，看着就是不能调图层位置。
   // 动画要从原文档 doc 里拿：selectedLayer 是当前尺寸的显示副本，
   // 非手机尺寸时它的动画值是缩放过的，写回原文档会把数值写错。
-  const commitWithAnimationShift = (
-    patch: Partial<AnyLayer>,
-    shifts: Array<{ keyPath: string; delta: number }>,
-  ) => {
-    if (!selectedLayer) return;
+  // 原文档里的图层（selectedLayer 是当前尺寸的显示副本，坐标缩放过）。
+  const findBaseLayer = (): AnyLayer | undefined => {
+    if (!selectedLayer || !doc) return undefined;
     const findBase = (layers: AnyLayer[] | undefined): AnyLayer | undefined => {
       for (const l of layers || []) {
         if (l.id === selectedLayer.id) return l;
@@ -126,9 +125,15 @@ export function MoveableOverlay({
       }
       return undefined;
     };
-    const baseLayer = doc
-      ? Object.values(doc.docs).map((d: any) => findBase(d.layers)).find(Boolean)
-      : undefined;
+    return Object.values(doc.docs).map((d: any) => findBase(d.layers)).find(Boolean);
+  };
+
+  const commitWithAnimationShift = (
+    patch: Partial<AnyLayer>,
+    shifts: Array<{ keyPath: string; delta: number }>,
+  ) => {
+    if (!selectedLayer) return;
+    const baseLayer = findBaseLayer();
     // 跳跃图层缩放时中心跟着挪的那截位置：走拖动定起点/落点那条路，
     // 不然位置写进状态覆盖、跟跳跃关键帧打架。尺寸照常写。
     // 基础状态 dragJumpLayer 不接，落回下面普通平移。
@@ -243,11 +248,15 @@ export function MoveableOverlay({
         }
         // 画布上拖出来的是当前尺寸的坐标，写回原文档前换算回画布坐标；
         // 关键帧按换算后的差值一起平移，动画路径跟着图层走。
+        // 位置从原文档坐标加拖动量：显示坐标带画布中心偏移，直接除缩放
+        // 会把位置算飞（数值乱跳的根子）。铺满图层显示位置更是特殊算法，
+        // 同样只认原坐标 + 差值。
+        const basePos = findBaseLayer()?.position ?? selectedLayer.position;
         commitWithAnimationShift(
           {
             position: {
-              x: (selectedLayer.position.x + currentTranslation.x) / sx,
-              y: (selectedLayer.position.y + currentTranslation.y) / sy,
+              x: basePos.x + currentTranslation.x / sx,
+              y: basePos.y + currentTranslation.y / sy,
             },
           },
           [
@@ -289,6 +298,15 @@ export function MoveableOverlay({
       resizable={!isDisabled}
       keepRatio={keepRatio}
       onResizeStart={({ target }) => {
+        // 记住起始显示尺寸：铺满图层在别的尺寸预览里显示尺寸和原尺寸
+        // 不是等比关系（宽高分别填满），结束时只能按拖动差值换算，
+        // 不能拿显示尺寸直接除缩放，不然高度会算飞。
+        resizeStartRef.current = {
+          displayW: selectedLayer?.size.w ?? 0,
+          displayH: selectedLayer?.size.h ?? 0,
+          baseW: findBaseLayer()?.size.w ?? selectedLayer?.size.w ?? 0,
+          baseH: findBaseLayer()?.size.h ?? selectedLayer?.size.h ?? 0,
+        };
       }}
       onBeforeResize={(e) => {
         if (e.inputEvent.shiftKey) {
@@ -329,8 +347,8 @@ export function MoveableOverlay({
         if (isResizingFromCenter) {
           updateLayer(selectedLayer.id, {
             size: {
-              w: Math.round(currentSize.w / sx),
-              h: Math.round(currentSize.h / sy),
+              w: Math.max(1, Math.round((resizeStartRef.current?.baseW ?? currentSize.w / sx) + (currentSize.w - (resizeStartRef.current?.displayW ?? currentSize.w)) / sx)),
+              h: Math.max(1, Math.round((resizeStartRef.current?.baseH ?? currentSize.h / sy) + (currentSize.h - (resizeStartRef.current?.displayH ?? currentSize.h)) / sy)),
             },
           });
         } else {
@@ -344,15 +362,16 @@ export function MoveableOverlay({
           const sinT = Math.sin(theta);
           const worldDx = cosT * dx - sinT * dy;
           const worldDy = sinT * dx + cosT * dy;
+          const basePos = findBaseLayer()?.position ?? selectedLayer.position;
           commitWithAnimationShift(
             {
               size: {
-                w: Math.round(currentSize.w / sx),
-                h: Math.round(currentSize.h / sy),
+                w: Math.max(1, Math.round((resizeStartRef.current?.baseW ?? currentSize.w / sx) + (currentSize.w - (resizeStartRef.current?.displayW ?? currentSize.w)) / sx)),
+                h: Math.max(1, Math.round((resizeStartRef.current?.baseH ?? currentSize.h / sy) + (currentSize.h - (resizeStartRef.current?.displayH ?? currentSize.h)) / sy)),
               },
               position: {
-                x: selectedLayer.position.x / sx + (worldDx * scale) / 2,
-                y: selectedLayer.position.y / sy + (worldDy * scale) / 2,
+                x: basePos.x + (worldDx * scale) / 2,
+                y: basePos.y + (worldDy * scale) / 2,
               },
             },
             [

@@ -59,6 +59,13 @@ export function GeometryTab({
   const [showAlignButtons] = useLocalStorage<boolean>("caplay_settings_show_align_buttons", false);
   const [alignTarget, setAlignTarget] = useLocalStorage<'root' | 'parent'>("caplay_settings_align_target", 'parent');
   const { doc, viewScale, dragJumpLayer } = useEditor();
+  // 显示坐标和 viewDoc 同一套：等比缩放 + 按画布中心挪。
+  // 以前只乘 sx/sy（宽高各算各的），切 iPad 横屏时数值和画面对不上、乱跳。
+  const vs = viewScale?.s ?? viewScale?.sx ?? 1;
+  const toViewX = (x: number) => (viewScale ? viewScale.targetW / 2 + (x - viewScale.baseW / 2) * vs : x);
+  const toViewY = (y: number) => (viewScale ? viewScale.targetH / 2 + (y - viewScale.baseH / 2) * vs : y);
+  const fromViewX = (x: number) => (viewScale ? viewScale.baseW / 2 + (x - viewScale.targetW / 2) / vs : x);
+  const fromViewY = (y: number) => (viewScale ? viewScale.baseH / 2 + (y - viewScale.targetH / 2) / vs : y);
   // 当前尺寸的坐标缩放：几何页签显示的是当前尺寸的数值（画布上看到的），
   // 填进去的数写回原文档前要除以它换算回画布坐标（X/宽除 sx、Y/高除 sy）；
   // 旋转、缩放、透明度这些不按尺寸变，不用换算。
@@ -242,15 +249,15 @@ export function GeometryTab({
         <div className="col-span-2 grid grid-cols-3 gap-x-1 gap-y-1">
         <div className="space-y-0.5 min-w-0">
           <Label htmlFor="pos-x" className="text-[11px] leading-3">X</Label>
-          <Input id="pos-x" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-x', fmt2(selected.position.x * (viewScale?.sx ?? 1)))}
+          <Input id="pos-x" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-x', fmt2(toViewX(selected.position.x)))}
             onChange={(e) => {
-              captureBaseline('pos-x', selected.position.x * (viewScale?.sx ?? 1));
+              captureBaseline('pos-x', toViewX(selected.position.x));
               setBuf('pos-x', e.target.value);
               const v = e.target.value.trim();
               if (v === "") return;
               const num = round2(Number(v));
               if (Number.isFinite(num)) {
-                updateLayerTransient(selected.id, { position: { ...selected.position, x: num / (viewScale?.sx ?? 1) } as any });
+                updateLayerTransient(selected.id, { position: { ...selected.position, x: fromViewX(num) } as any });
               }
             }}
             onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); e.preventDefault(); } }}
@@ -258,22 +265,22 @@ export function GeometryTab({
               const v = e.target.value.trim();
               const num = v === "" ? 0 : round2(Number(v));
               const baseline = takeBaseline('pos-x', num);
-              commitGeometry({ position: { ...selected.position, x: num / (viewScale?.sx ?? 1) } as any }, [{ keyPath: 'position.x', delta: round2((num - baseline) / (viewScale?.sx ?? 1)) }]);
+              commitGeometry({ position: { ...selected.position, x: fromViewX(num) } as any }, [{ keyPath: 'position.x', delta: round2((num - baseline) / (viewScale?.sx ?? 1)) }]);
               clearBuf('pos-x');
             }} />
           {stepButtons('x')}
         </div>
         <div className="space-y-0.5 min-w-0">
           <Label htmlFor="pos-y" className="text-[11px] leading-3">Y</Label>
-          <Input id="pos-y" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-y', fmt2(selected.position.y * (viewScale?.sy ?? 1)))}
+          <Input id="pos-y" type="number" step="0.01" className="h-7 px-1 text-[11px] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" value={getBuf('pos-y', fmt2(toViewY(selected.position.y)))}
             onChange={(e) => {
-              captureBaseline('pos-y', selected.position.y * (viewScale?.sy ?? 1));
+              captureBaseline('pos-y', toViewY(selected.position.y));
               setBuf('pos-y', e.target.value);
               const v = e.target.value.trim();
               if (v === "") return;
               const num = round2(Number(v));
               if (Number.isFinite(num)) {
-                updateLayerTransient(selected.id, { position: { ...selected.position, y: num / (viewScale?.sy ?? 1) } as any });
+                updateLayerTransient(selected.id, { position: { ...selected.position, y: fromViewY(num) } as any });
               }
             }}
             onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); e.preventDefault(); } }}
@@ -281,7 +288,7 @@ export function GeometryTab({
               const v = e.target.value.trim();
               const num = v === "" ? 0 : round2(Number(v));
               const baseline = takeBaseline('pos-y', num);
-              commitGeometry({ position: { ...selected.position, y: num / (viewScale?.sy ?? 1) } as any }, [{ keyPath: 'position.y', delta: round2((num - baseline) / (viewScale?.sy ?? 1)) }]);
+              commitGeometry({ position: { ...selected.position, y: fromViewY(num) } as any }, [{ keyPath: 'position.y', delta: round2((num - baseline) / (viewScale?.sy ?? 1)) }]);
               clearBuf('pos-y');
             }} />
           {stepButtons('y')}

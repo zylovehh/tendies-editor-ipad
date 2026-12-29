@@ -1,6 +1,7 @@
 "use client";
 
 import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { InspectorTabProps } from "../types";
@@ -24,7 +25,7 @@ export function VideoTab({
   selected,
   updateLayer,
 }: Omit<InspectorTabProps, 'getBuf' | 'setBuf' | 'clearBuf' | 'round2' | 'fmt2' | 'fmt0' | 'updateLayerTransient' | 'selectedBase'>) {
-  const { updateBatchSpecificStateOverride } = useEditor();
+  const { updateBatchSpecificStateOverride, convertVideoToFrameLayers } = useEditor();
   if (selected.type !== 'video') return null;
 
   const isSyncWithState = selected.syncWWithState;
@@ -58,6 +59,14 @@ export function VideoTab({
           <div>帧率：{selected.fps || 30}</div>
           <div>时长：{((selected.duration || 0).toFixed(2))}秒</div>
         </div>
+      </div>
+      <div className="space-y-1.5 col-span-2">
+        <Button type="button" className="w-full" onClick={() => convertVideoToFrameLayers(selected.id)}>
+          一键转帧图层（桌面循环）
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          视频还没转图层时点这个：自己抽帧成帧图层（和锁屏同步同一套），铺满画布，桌面循环播。
+        </p>
       </div>
       <div className="space-y-1 col-span-2">
         <Label htmlFor="video-calculation-mode">计算模式</Label>

@@ -40,7 +40,7 @@ export function buildSyncVideoChildren(opts: {
     const childId = `${opts.videoId}_frame_${i}`;
     children.push({
       id: childId,
-      name: childId,
+      name: `帧${i + 1}`,
       type: "image",
       src: `assets/${opts.framePrefix}${i}${opts.frameExtension}`,
       size: { w: opts.width, h: opts.height },
@@ -49,6 +49,64 @@ export function buildSyncVideoChildren(opts: {
       fit: "fill",
       visible: true,
       ...(opts.contentsScale !== undefined ? { contentsScale: opts.contentsScale } : {}),
+    } as AnyLayer);
+  }
+  return children;
+}
+
+// 自动抽帧转图层（桌面循环）：帧子图层和锁屏同步同一套（id/src/尺寸一样），
+// 区别是每帧挂一条循环透明度动画，按帧率轮流显示：自己那一格亮、其余灭，
+// 导出走环境循环那套写法（animationN、values 在前、密集烘焙）。
+// 锁屏和桌面都循环，休眠由容器图层透明度变暗（主流程写覆盖）。
+export const MAX_FRAME_LOOP_FRAMES = 60;
+export const FRAME_LOOP_MAX_FPS = 15;
+
+export function buildFrameLoopChildren(opts: {
+  videoId: string;
+  frameCount: number;
+  fps: number;
+  framePrefix: string;
+  frameExtension: string;
+  width: number;
+  height: number;
+  contentsScale?: number;
+}): AnyLayer[] {
+  const count = Math.max(1, Math.floor(opts.frameCount));
+  const fps = Math.max(1, opts.fps || 15);
+  const duration = count / fps;
+  const slice = 1 / count;
+  const eps = Math.min(0.001, slice / 10);
+  const children: AnyLayer[] = [];
+  for (let i = 0; i < count; i++) {
+    const childId = `${opts.videoId}_frame_${i}`;
+    children.push({
+      id: childId,
+      name: `帧${i + 1}`,
+      type: "image",
+      src: `assets/${opts.framePrefix}${i}${opts.frameExtension}`,
+      size: { w: opts.width, h: opts.height },
+      position: { x: opts.width / 2, y: opts.height / 2 },
+      zPosition: i,
+      fit: "fill",
+      visible: true,
+      opacity: i === 0 ? 1 : 0,
+      ...(opts.contentsScale !== undefined ? { contentsScale: opts.contentsScale } : {}),
+      animations: [{
+        enabled: true,
+        keyPath: "opacity",
+        // 自己那一格亮、其余灭。格子位置直接写进 keyTimes（不用 beginTime
+        // 错相：导出转 timeOffset 后相位方向会反，帧序就倒了）。
+        values: i === 0 ? [1, 1, 0, 0] : [0, 1, 1, 0],
+        keyTimes: i === 0
+          ? [0, slice - eps, slice, 1]
+          : [0, i * slice, (i + 1) * slice - eps, Math.min(1, (i + 1) * slice)],
+        durationSeconds: Math.round(duration * 1000) / 1000,
+        fillMode: "both",
+        infinite: 1,
+        speed: 1,
+        calculationMode: "discrete",
+        beginTimeSeconds: 0,
+      }],
     } as AnyLayer);
   }
   return children;

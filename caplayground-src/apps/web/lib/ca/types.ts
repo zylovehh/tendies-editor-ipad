@@ -171,6 +171,9 @@ export type VideoLayer = LayerBase & {
   calculationMode?: 'linear' | 'discrete';
   currentFrameIndex?: number;
   syncWWithState?: boolean;
+  // 自动抽帧转图层：帧是子图层（和锁屏同步同一套帧子图层），每帧挂循环
+  // 透明度动画轮流显示，桌面（Unlock）也能循环播，不靠视频 contents。
+  frameLoop?: boolean;
   syncStateFrameMode?: {
     Locked?: SyncStateFrameMode;
     Unlock?: SyncStateFrameMode;

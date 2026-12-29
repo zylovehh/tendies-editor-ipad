@@ -4,7 +4,7 @@ name: 编译未签名 IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, tendies-editor-ipad]
 
 permissions:
   contents: write
@@ -69,4 +69,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.1.9 TendiesEditor-unsigned.ipa --title "壁纸坊 V1.1.9" --notes "修无陀螺仪包误显示深景、版本牌只留主页、设备切换改图标、同版本不提示更新；修导出丢前景雪层和云回弹，恢复原样直通导出。" || gh release upload v1.1.9 TendiesEditor-unsigned.ipa --clobber
+          gh release create v1.2.0-test TendiesEditor-unsigned.ipa --title "壁纸坊 V1.2.0 测试" --notes "iPad尺寸、导入视频自己抽帧转图层、桌面循环。" --prerelease || gh release upload v1.2.0-test TendiesEditor-unsigned.ipa --clobber

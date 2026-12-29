@@ -2,16 +2,20 @@ import { useTimeline } from "@/context/TimelineContext";
 import { VideoLayer } from "@/lib/ca/types";
 import useStateTransition from "@/hooks/use-state-transition";
 import { assetCache, useVideoFrames } from "@/hooks/use-asset-url";
+import { useEditor } from "../../editor-context";
 
 interface VideoRendererProps {
   layer: VideoLayer;
 }
 
-function SyncWithStateRenderer({ 
-  video, 
-}: { 
-  video: VideoLayer; 
+function SyncWithStateRenderer({
+  video,
+}: {
+  video: VideoLayer;
 }) {
+  const { viewDoc, doc } = useEditor();
+  const meta = (viewDoc ?? doc)?.meta;
+  const isFullBleed = !!meta && Math.abs(video.size.w - meta.width) < 2 && Math.abs(video.size.h - meta.height) < 2;
   if (!video.children || video.children.length === 0) return null;
   
   const childrenWithAnimatedZ = video.children.map((child) => {
@@ -41,7 +45,7 @@ function SyncWithStateRenderer({
         style={{
           width: "100%",
           height: "100%",
-          objectFit: "fill",
+          objectFit: isFullBleed ? "cover" : "fill",
           maxWidth: "none",
           maxHeight: "none",
           borderRadius: video.cornerRadius,
@@ -58,6 +62,10 @@ export default function VideoRenderer({
   layer: video,
 }: VideoRendererProps) {
   const { currentTime } = useTimeline();
+  const { viewDoc, doc } = useEditor();
+  const meta = (viewDoc ?? doc)?.meta;
+  // 铺满画布的视频按比例裁切铺满（cover），不拉伸变形；小图层保持 fill。
+  const isFullBleed = !!meta && Math.abs(video.size.w - meta.width) < 2 && Math.abs(video.size.h - meta.height) < 2;
   const frameCount = video.frameCount || 0;
   const fps = video.fps || 30;
   const duration = video.duration || (frameCount / fps);
@@ -95,7 +103,7 @@ export default function VideoRenderer({
       style={{
         width: "100%",
         height: "100%",
-        objectFit: "fill",
+        objectFit: isFullBleed ? "cover" : "fill",
         maxWidth: "none",
         maxHeight: "none",
         borderRadius: video.cornerRadius,

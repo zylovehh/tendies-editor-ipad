@@ -213,8 +213,8 @@ export function SettingsPanel({
               <Button variant="outline" size="sm" onClick={() => { setCanvasW('390'); setCanvasH('844'); }}>iPhone 390×844</Button>
               <Button variant="outline" size="sm" onClick={() => { setCanvasW('466'); setCanvasH('678'); }}>iPhone Duo 466×678</Button>
               <Button variant="outline" size="sm" onClick={() => { setCanvasW('844'); setCanvasH('390'); }}>iPhone 横屏 844×390</Button>
-              <Button variant="outline" size="sm" onClick={() => { setCanvasW('1024'); setCanvasH('1366'); }}>iPad 竖屏 1024×1366</Button>
-              <Button variant="outline" size="sm" onClick={() => { setCanvasW('1366'); setCanvasH('1024'); }}>iPad 横屏 1366×1024</Button>
+              <Button variant="outline" size="sm" onClick={() => { setCanvasW('820'); setCanvasH('1180'); }}>iPad 竖屏 820×1180</Button>
+              <Button variant="outline" size="sm" onClick={() => { setCanvasW('1180'); setCanvasH('820'); }}>iPad 横屏 1180×820</Button>
             </div>
             <Button
               onClick={() => {
