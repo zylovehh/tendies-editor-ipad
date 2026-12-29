@@ -246,6 +246,7 @@ export function serializeLayer(
     const duration = typeof videoLayer.duration === 'number' && videoLayer.duration > 0 ? videoLayer.duration : (frameCount / fps);
     const autoReverses = !!videoLayer.autoReverses;
     const syncWWithState = !!videoLayer.syncWWithState;
+    const frameLoop = !!(videoLayer as any).frameLoop;
     const syncStateFrameMode = videoLayer.syncStateFrameMode || {};
     // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
     let framePrefix = videoLayer.framePrefix ?? `${layer.id}_frame_`;
@@ -261,9 +262,10 @@ export function serializeLayer(
     setAttr(el, 'caplayFramePrefix', framePrefix);
     setAttr(el, 'caplayFrameExtension', frameExtension);
     setAttr(el, 'caplaySyncWWithState', syncWWithState ? 1 : 0);
+    setAttr(el, 'caplayFrameLoop', frameLoop ? 1 : 0);
     setAttr(el, 'caplaySyncStateFrameMode', JSON.stringify(syncStateFrameMode));
 
-    if (!syncWWithState) {
+    if (!syncWWithState && !frameLoop) {
       if (frameCount > 0) {
         const contents = doc.createElementNS(CAML_NS, 'contents');
         contents.setAttribute('type', 'CGImage');
@@ -677,7 +679,7 @@ export function serializeLayer(
         // 稀疏/密集关键帧单独改都没用；把元素命名 animation0/1/2/3、values 在
         // keyTimes 前、图层属性、图片存放位置等整套对齐伦敦后才滑）。
         // scrub（infinite=0）和视频 contents 循环保持原写法，不动已验通的路子。
-        const AMBIENT_KEYPATHS = ['position.x', 'position.y', 'transform.scale', 'transform.scale.xy', 'transform.scale.x', 'transform.scale.y', 'opacity'];
+        const AMBIENT_KEYPATHS = ['position.x', 'position.y', 'transform.scale', 'transform.scale.xy', 'transform.scale.x', 'transform.scale.y', 'opacity', 'transform.rotation.z'];
         const isAmbientLoop = Number((anim as any).infinite ?? 1) === 1 && AMBIENT_KEYPATHS.includes(keyPath as string);
         if (isAmbientLoop && Array.isArray(anim.keyTimes) && anim.keyTimes.length === anim.values.length && anim.values.length > 1 && anim.values.length < 181) {
           // 密集烘焙：照伦敦一条动画 181 个数值，编辑器模型里仍存稀疏关键点。

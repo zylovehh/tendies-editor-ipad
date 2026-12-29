@@ -5,6 +5,7 @@
 //   帧按画布像素存（超出画布的等比缩到画布内）；质量优先，不为压包降质量。
 
 import { estimateVideoFps, capExtractionFps } from './video-fps';
+import { coverCropRect } from './canvas-presets';
 import type { AnyLayer, CAProjectBundle, CAStateOverrides, VideoLayer } from './ca/types';
 import { SyncStateFrameMode } from './ca/types';
 
@@ -77,6 +78,9 @@ export async function extractVideoFrames(
     quality?: number;
     maxDurationSec?: number;
     resize?: boolean;
+    // 铺满画布：按画布比例居中裁切（人物不变形），帧正好是画布尺寸。
+    // 不开保持老行为：等比缩到画布内，不裁、不放大。
+    coverCrop?: boolean;
     signal?: AbortSignal;
     onProgress?: (current: number, total: number) => void;
   },
@@ -115,9 +119,12 @@ export async function extractVideoFrames(
     const videoHeight = video.videoHeight || 0;
     if (videoWidth === 0 || videoHeight === 0) throw new Error('Failed to get video dimensions');
 
-    const size = opts.resize === false
-      ? { width: videoWidth, height: videoHeight }
-      : fitWithin(videoWidth, videoHeight, opts.canvasWidth, opts.canvasHeight);
+    const size = opts.coverCrop
+      ? { width: Math.max(1, Math.round(opts.canvasWidth)), height: Math.max(1, Math.round(opts.canvasHeight)) }
+      : opts.resize === false
+        ? { width: videoWidth, height: videoHeight }
+        : fitWithin(videoWidth, videoHeight, opts.canvasWidth, opts.canvasHeight);
+    const crop = opts.coverCrop ? coverCropRect(videoWidth, videoHeight, size.width, size.height) : null;
     const canvas = document.createElement('canvas');
     canvas.width = size.width;
     canvas.height = size.height;
@@ -141,7 +148,8 @@ export async function extractVideoFrames(
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (opts.signal?.aborted) break;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (crop) ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height);
+      else ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataURL = canvas.toDataURL(mime, quality);
       assets.push({ dataURL, filename: `${opts.framePrefix}${i}${frameExtension}` });
       opts.onProgress?.(i + 1, totalFrames);
@@ -175,6 +183,7 @@ export async function extractGifFrames(
     assumedFps?: number;
     maxDurationSec?: number;
     resize?: boolean;
+    coverCrop?: boolean;
     signal?: AbortSignal;
     onProgress?: (current: number, total: number) => void;
   },
@@ -206,9 +215,12 @@ export async function extractGifFrames(
   const height = Number(firstImage?.displayHeight ?? firstImage?.codedHeight ?? firstImage?.height ?? 0);
   try { firstImage.close?.(); } catch { /* ignore */ }
   if (!width || !height) throw new Error('Failed to get GIF dimensions');
-  const size = opts.resize === false
-    ? { width, height }
-    : fitWithin(width, height, opts.canvasWidth, opts.canvasHeight);
+  const size = opts.coverCrop
+    ? { width: Math.max(1, Math.round(opts.canvasWidth)), height: Math.max(1, Math.round(opts.canvasHeight)) }
+    : opts.resize === false
+      ? { width, height }
+      : fitWithin(width, height, opts.canvasWidth, opts.canvasHeight);
+  const crop = opts.coverCrop ? coverCropRect(width, height, size.width, size.height) : null;
   const canvas = document.createElement('canvas');
   canvas.width = size.width;
   canvas.height = size.height;
@@ -223,7 +235,8 @@ export async function extractGifFrames(
       const res = await decoder.decode({ frameIndex: i });
       const img: any = res.image;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      if (crop) ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height);
+      else ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       const dataURL = canvas.toDataURL(mime, quality);
       assets.push({ dataURL, filename: `${opts.framePrefix}${i}${frameExtension}` });
       try { img.close?.(); } catch { /* ignore */ }

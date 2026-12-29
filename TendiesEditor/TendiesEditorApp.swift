@@ -8,7 +8,7 @@ import UIKit
 // 分享进来的 .tendies 文件：用户在“文件”或别处分享 .tendies 到壁纸坊时，
 // 系统经 onOpenURL 把文件 URL 交给 App；这里读出数据交给 WebView，
 // 由 WebView 转给网页里的 __nativeImportTendies 导入成新项目。
-// 只接受 .tendies（zip 或 WALLIVE1 加密包都行，网页侧 unpackTendies 会处理）。
+// 只接受 .tendies（zip 或 加密包都行，网页侧 unpackTendies 会处理）。
 final class IncomingFileStore: ObservableObject {
     struct PendingImport {
         let data: Data
@@ -221,14 +221,14 @@ enum UpdateChecker {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
             return "V" + v
         }
-        return "V1.1.9"
+        return "V1.2.0"
     }
     /// build 号同样读 Info.plist（CFBundleVersion），版本牌带上它，
     /// 同版本号重编的包也能一眼分清装的是哪一编。
     static var localBuild: String {
         (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
     }
-    static let localNumber = 1.132
+    static let localNumber = 1.133
 
     /// 下载页上的 version.json 地址。
     static let versionURL = URL(string: "https://zylovehh.github.io/win97/version.json")!

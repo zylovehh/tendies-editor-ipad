@@ -27,6 +27,7 @@ import { Trash2, Edit3, Plus, Folder, Check, Upload, ArrowRight, SlidersHorizont
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { getDevicesByCategory } from "@/lib/devices";
+import { CANVAS_PRESETS } from "@/lib/canvas-presets";
 type DeviceSpec = { name: string; width: number; height: number; category?: string };
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import type { AnyLayer, CAProject, CAAsset, ImageLayer } from "@/lib/ca/types";
@@ -1689,6 +1690,29 @@ function ProjectsContent() {
                   placeholder="新壁纸"
                   autoFocus
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">画布尺寸</label>
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="画布尺寸">
+                  {CANVAS_PRESETS.map((cp) => {
+                    const active = !useDeviceSelector && rootWidth === cp.width && rootHeight === cp.height;
+                    return (
+                      <Button
+                        key={cp.id}
+                        type="button"
+                        variant={active ? "default" : "outline"}
+                        className="h-auto flex-col gap-0.5 py-2"
+                        aria-pressed={active}
+                        onClick={() => { setUseDeviceSelector(false); setRootWidth(cp.width); setRootHeight(cp.height); }}
+                      >
+                        <span className="text-sm font-medium">{cp.label}</span>
+                        <span className="text-xs opacity-80">{cp.width}×{cp.height}</span>
+                      </Button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">做 iPad 壁纸就选 iPad 竖屏或横屏，导入视频会按这个尺寸铺满。</p>
               </div>
 
               <div className="flex items-center space-x-2">

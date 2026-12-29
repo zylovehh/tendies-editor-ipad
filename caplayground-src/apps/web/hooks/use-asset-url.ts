@@ -189,8 +189,6 @@ export function useVideoFrames({
   skip = false,
 }: UseVideoFramesOptions): UseVideoFramesResult {
   const { doc } = useEditor();
-  // 缓存键必须带文件名：深景重生成图层 id 不变、文件名变，只按 id 缓存会拿到旧地址白图。
-  cacheKey = `${cacheKey}:${assetSrc || ''}`;
   const projectId = doc?.meta.id ?? "";
   const projectName = doc?.meta.name ?? "";
   const [frames, setFrames] = useState<Map<number, string>>(() => {
@@ -300,8 +298,6 @@ export function useEmitterCellImages({
   skip = false,
 }: UseEmitterCellImagesOptions): UseEmitterCellImagesResult {
   const { doc } = useEditor();
-  // 缓存键必须带文件名：深景重生成图层 id 不变、文件名变，只按 id 缓存会拿到旧地址白图。
-  cacheKey = `${cacheKey}:${assetSrc || ''}`;
   const projectId = doc?.meta.id ?? "";
   const projectName = doc?.meta.name ?? "";
 
@@ -361,7 +357,7 @@ export function useEmitterCellImages({
             }
 
             if (buf) {
-              const blob = new Blob([buf], mimeForName(nameNorm) ? { type: mimeForName(nameNorm) } : undefined);
+              const blob = new Blob([buf], mimeForName(cell.src) ? { type: mimeForName(cell.src) } : undefined);
               const url = URL.createObjectURL(blob);
               const img = await loadImage(url);
               loadedImages.set(cell.id, img);

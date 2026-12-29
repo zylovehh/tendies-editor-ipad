@@ -21,16 +21,18 @@ import {
 } from "@/lib/editor/layer-utils";
 import { sanitizeFilename, uniqueAssetFilename, dataURLToBlob, normalize, uploadSharedAssets, collectReferencedAssets, type CAView, convertSvgToPngIfNeeded } from "@/lib/editor/file-utils";
 import { extractVideoFrames, extractGifFrames, MAX_LOOP_FRAMES } from "@/lib/video-frames";
-import { buildSyncVideoChildren, syncVideoFrameZValues, DEFAULT_SYNC_STATE_FRAME_MODE } from "@/lib/video-sync";
+import { buildSyncVideoChildren, buildFrameLoopChildren, syncVideoFrameZValues, DEFAULT_SYNC_STATE_FRAME_MODE, MAX_FRAME_LOOP_FRAMES, FRAME_LOOP_MAX_FPS } from "@/lib/video-sync";
 import { CAEmitterCell } from "./emitter/emitter";
 import { assetCache } from "@/hooks/use-asset-url";
 import { toast } from "@/hooks/use-toast";
 import { isDuoCanvas, checkSingleLayerCover, describeSingleLayerCover } from "@/lib/editor/duo-cover";
 import { VARIANTS, type VariantId, buildScaledExportDoc } from "@/lib/dual-size-export";
+import { switchDocOrientation, orientationOf, type Orientation } from "@/lib/orientation-layout";
 import { computeAbsoluteLTFor, getParentAbsContextFor, cssToPosition } from "./canvas-preview/utils/coordinates";
 import { applyInstantFade, INSTANT_FADE_STATE_OPACITY, instantFadeTimelineOverrides, instantFadeTransitionsFor } from "@/lib/ca/instantFade";
 import { bloomTransitionsFor } from "@/lib/bloom";
 import { applyEffectProgress, effectOverridesFor, effectProgressDuration, effectProgressOn, effectProgressTransitionsFor } from "@/lib/effects/progress";
+import { getEffectScheme } from "@/lib/effects/registry";
 import { findTimelineHolder, hasJumpAnimation, jumpDragSettings, jumpSettingsOf, planJumpChange, type JumpSettings } from "@/lib/jump";
 import { idleStateOf, idleWrapperIdFor, isIdleWrapper, planIdleChange } from "@/lib/idle";
 
@@ -50,7 +52,7 @@ type CADoc = {
 };
 
 export type ProjectDocument = {
-  meta: Pick<CAProject, "id" | "name" | "width" | "height" | "background" | "geometryFlipped"> & { gyroEnabled?: boolean };
+  meta: Pick<CAProject, "id" | "name" | "width" | "height" | "background" | "geometryFlipped" | "dualOrientation" | "activeOrientation"> & { gyroEnabled?: boolean };
   activeCA: 'background' | 'floating' | 'wallpaper';
   docs: {
     background: CADoc;
@@ -82,6 +84,8 @@ export type EditorContextValue = {
   addGradientLayer: () => void;
   addVideoLayerFromFile: (file: File) => Promise<void>;
   addVideoLayer: (videoLayer: Partial<VideoLayer>, width: number, height: number, frameAssets: Array<{ dataURL: string; filename: string }>) => void;
+  // 已有单视频图层一键转帧图层（和导入时自动抽帧同一套）。
+  convertVideoToFrameLayers: (layerId: string) => void;
   // 一键开花：选中树图图层后可用；没选就传文件进来（先导入再开花）。
   // 跑完切到浮动画布，浮动/背景两份文档一起换成开花结构。
   runOneClickBloom: (source?: { layerId: string } | { file: File }) => Promise<void>;
@@ -149,7 +153,7 @@ export type EditorContextValue = {
   // 当前尺寸的预览文档：原文档按画布比例缩过去、换上那套的图；只用来显示和预览，不保存。
   viewDoc: ProjectDocument | null;
   // 画布坐标 → 当前尺寸坐标的缩放（x 轴、y 轴各一个）：拖图层、填几何数值时用它换算。
-  viewScale: { sx: number; sy: number };
+  viewScale: { sx: number; sy: number; s: number; baseW: number; baseH: number; targetW: number; targetH: number };
   // 给图片图层填/换某套尺寸的图（文件存进共享 assets/，图层上只记文件名）。
   setVariantImageForLayer: (layerId: string, variantId: VariantId, file: File) => Promise<void>;
   removeVariantImageForLayer: (layerId: string, variantId: VariantId) => void;
@@ -157,6 +161,9 @@ export type EditorContextValue = {
   copyFromPhoneVariant: () => void;
   selectLayer: (id: string | null) => void;
   setCanvasSize: (width: number, height: number) => void;
+  // 横竖屏同时编辑：切方向记当前摆放、套另一方向摆放，图层共享。
+  activeOrientation: Orientation;
+  switchOrientation: (dir: Orientation) => void;
   // 双击图层打开详情页的请求号（每次双击 +1）+ 发请求的方法，见 selectLayer 旁的注释
   openLayerDetailRequest: number;
   requestOpenLayerDetail: (id: string) => void;
@@ -199,12 +206,16 @@ export function EditorProvider({
   // 多尺寸壁纸 v1：当前选中的尺寸（画布切换器）；编辑和预览都跟它走。
   // 切尺寸只改这个状态，不动原文档、不重新缩放全套图层。
   const [activeVariant, setActiveVariant] = useState<VariantId>("phone");
-  // 画布坐标 → 当前尺寸坐标的缩放（x 轴、y 轴各一个）。
+  // 画布坐标 → 当前尺寸坐标的缩放：和 viewDoc 的缩放同一套——等比一个因子
+  // s=min(宽比,高比)、位置按画布中心挪。以前 sx/sy 各算各的（宽比和高比
+  // 差很多时，比如 iPad 竖屏切横屏 sx=1.44、sy=0.69），几何数值和实际
+  // 显示对不上，拖动/缩放写回时位置乱跳、尺寸越拖越小像被锁死。
   const viewScale = useMemo(() => {
     const def = VARIANTS.find((v) => v.id === activeVariant) ?? VARIANTS[0];
     const baseW = doc?.meta.width || 390;
     const baseH = doc?.meta.height || 844;
-    return { sx: def.width / baseW, sy: def.height / baseH };
+    const s = Math.min(def.width / baseW, def.height / baseH);
+    return { sx: s, sy: s, s, baseW, baseH, targetW: def.width, targetH: def.height };
   }, [doc?.meta.width, doc?.meta.height, activeVariant]);
   // 当前尺寸的预览文档：原文档按画布比例缩过去、换上那套的图；
   // 只用来显示和预览，不保存（保存仍走原文档 doc）。
@@ -557,6 +568,21 @@ export function EditorProvider({
       };
       return { ...prev, meta: { ...prev.meta, width: w, height: h }, docs: nextDocs } as ProjectDocument;
     });
+  }, []);
+
+
+  const activeOrientation: Orientation = doc?.meta.activeOrientation
+    ?? orientationOf(doc?.meta.width || 390, doc?.meta.height || 844);
+  const switchOrientation = useCallback((dir: Orientation) => {
+    setDoc((prev) => {
+      if (!prev) return prev;
+      const cur = prev.meta.activeOrientation ?? orientationOf(prev.meta.width, prev.meta.height);
+      if (cur === dir && prev.meta.dualOrientation) return prev;
+      pushHistory(prev);
+      return switchDocOrientation(prev, dir) as ProjectDocument;
+    });
+    // iPad 尺寸时预览尺寸跟方向走，免得 viewDoc 再缩一遍。
+    setActiveVariant(dir === "landscape" ? "ipadLandscape" : "ipadPortrait");
   }, []);
 
   // 双击图层打开详情页（检查器）的请求：画布上的双击只发一个递增的请求号，
@@ -1112,6 +1138,83 @@ export function EditorProvider({
     });
   }, [addBase]);
 
+  // 帧图层三态覆盖：锁屏/桌面都循环显示，休眠变暗（容器透明度 0.4）。
+  const frameLoopOverrides = (videoId: string) => {
+    const at = (v: number) => [{ targetId: videoId, keyPath: "opacity", value: v }];
+    return {
+      Locked: at(1), "Locked Light": at(1), "Locked Dark": at(1),
+      Unlock: at(1), "Unlock Light": at(1), "Unlock Dark": at(1),
+      Sleep: at(0.4), "Sleep Light": at(0.4), "Sleep Dark": at(0.4),
+    } as Record<string, Array<{ targetId: string; keyPath: string; value: number }>>;
+  };
+  const mergeOverrides = (
+    base: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> | undefined,
+    add: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>,
+  ) => {
+    const next: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = { ...(base || {}) };
+    for (const [state, list] of Object.entries(add)) {
+      const cur = [...(next[state] || [])];
+      for (const o of list) {
+        const idx = cur.findIndex((x) => x.targetId === o.targetId && x.keyPath === o.keyPath);
+        if (idx >= 0) cur[idx] = o; else cur.push(o);
+      }
+      next[state] = cur;
+    }
+    return next;
+  };
+
+  // 已有单视频图层一键转帧图层（不用重新导入）：帧变子图层轮流显示，
+  // 和锁屏同步同一套帧子图层，桌面也能循环；同时铺满画布居中。
+  const convertVideoToFrameLayers = useCallback((layerId: string) => {
+    if (!doc) return;
+    const key = doc.activeCA;
+    const cur = doc.docs[key];
+    const layer = findById(cur.layers, layerId) as VideoLayer | undefined;
+    if (!layer || layer.type !== "video") {
+      toast({ title: "先选一个视频图层", description: "选中视频图层再点转帧图层。" });
+      return;
+    }
+    if (layer.frameLoop) {
+      toast({ title: "已经是帧图层了", description: "图层面板展开这个视频图层就能看到每一帧。" });
+      return;
+    }
+    const canvasW = doc.meta.width || 390;
+    const canvasH = doc.meta.height || 844;
+    const frameCount = Math.min(Math.max(1, layer.frameCount || 1), MAX_FRAME_LOOP_FRAMES);
+    const fps = Math.min(layer.fps || FRAME_LOOP_MAX_FPS, FRAME_LOOP_MAX_FPS);
+    const converted: VideoLayer = {
+      ...layer,
+      name: layer.name?.includes("自动抽帧") ? layer.name : `${layer.name || "视频"}（自动抽帧·${frameCount}帧）`,
+      frameLoop: true,
+      syncWWithState: false,
+      frameCount,
+      fps,
+      duration: frameCount / fps,
+      position: { x: canvasW / 2, y: canvasH / 2 },
+      size: { w: canvasW, h: canvasH },
+      children: buildFrameLoopChildren({
+        videoId: layer.id, frameCount, fps,
+        framePrefix: layer.framePrefix ?? `${layer.id}_frame_`,
+        frameExtension: layer.frameExtension || ".jpg",
+        width: canvasW, height: canvasH,
+        contentsScale: layer.contentsScale,
+      }),
+    } as VideoLayer;
+    setDoc((prev) => {
+      if (!prev) return prev;
+      pushHistory(prev);
+      const d = prev.docs[key];
+      const next = {
+        ...d,
+        layers: updateInTree(d.layers, layerId, converted as Partial<AnyLayer>),
+        selectedId: layerId,
+        stateOverrides: mergeOverrides(d.stateOverrides as any, frameLoopOverrides(layerId)),
+      } as CADoc;
+      return { ...prev, docs: { ...prev.docs, [key]: next } } as ProjectDocument;
+    });
+    toast({ title: "转好了", description: `已抽成 ${frameCount} 个帧图层，桌面循环播；图层面板展开就能看。` });
+  }, [doc, pushHistory]);
+
   const addVideoLayerFromFile = useCallback(async (file: File) => {
     const isGif = /image\/gif/i.test(file.type || '') || /\.gif$/i.test(file.name || '');
     const layerId = genId();
@@ -1135,13 +1238,16 @@ export function EditorProvider({
         quality: 1,
       })
       : await extractVideoFrames(file, {
-        selectedFps: 30,
-        maxFrames: MAX_LOOP_FRAMES,
+        // 自动抽帧转图层：帧率最高 15、最多 60 帧，控包体积。
+        selectedFps: FRAME_LOOP_MAX_FPS,
+        maxFrames: MAX_FRAME_LOOP_FRAMES,
         canvasWidth: canvasW,
         canvasHeight: canvasH,
         framePrefix,
         frameExtension,
         quality: 0.85,
+        // 直接导入的视频按当前画布铺满居中裁切，不再是手机小条。
+        coverCrop: true,
       });
     const frameAssets = res.assets;
     const fps = res.fps;
@@ -1185,11 +1291,23 @@ export function EditorProvider({
         frameExtension,
         // 帧序列默认离散：整张图直接跳帧，不用线性插值。
         calculationMode: 'discrete',
+        // 视频自己抽帧转图层（和锁屏同步同一套帧子图层），桌面循环播。
+        ...(!isGif ? {
+          name: `${file.name || '视频'}（自动抽帧·${frameCount}帧）`,
+          frameLoop: true,
+          children: buildFrameLoopChildren({
+            videoId: layerId, frameCount, fps, framePrefix, frameExtension,
+            width: w, height: h,
+          }),
+        } : {}),
       };
       const selId = cur.selectedId || null;
       const nextLayers = insertIntoSelected(cur.layers, selId, layer);
 
-      const next = { ...cur, layers: nextLayers, selectedId: layer.id };
+      const next = {
+        ...cur, layers: nextLayers, selectedId: layer.id,
+        ...(!isGif ? { stateOverrides: mergeOverrides(cur.stateOverrides as any, frameLoopOverrides(layerId)) } : {}),
+      } as CADoc;
       return { ...prev, docs: { ...prev.docs, [key]: next } } as ProjectDocument;
     });
   }, [addBase, pushHistory]);
@@ -1206,6 +1324,7 @@ export function EditorProvider({
       syncWWithState,
       syncStateFrameMode,
       contentsScale,
+      frameLoop,
     }: Partial<VideoLayer>,
     videoWidth: number,
     videoHeight: number,
@@ -1267,6 +1386,19 @@ export function EditorProvider({
             height: h,
             contentsScale,
           }),
+        } : frameLoop ? {
+          // 自动抽帧转图层：帧子图层轮流显示，桌面（Unlock）循环播。
+          frameLoop: true,
+          children: buildFrameLoopChildren({
+            videoId: layerId,
+            frameCount,
+            fps: fps || FRAME_LOOP_MAX_FPS,
+            framePrefix: framePrefix ?? `${layerId}_frame_`,
+            frameExtension: frameExtension || '.jpg',
+            width: w,
+            height: h,
+            contentsScale,
+          }),
         } : {}),
       };
       const key = prev.activeCA;
@@ -1274,11 +1406,16 @@ export function EditorProvider({
       const selId = cur.selectedId || null;
       const nextLayers = insertIntoSelected(cur.layers, selId, layer);
 
-      let next = { ...cur, layers: nextLayers, selectedId: layer.id } as CADoc;
+      let next = {
+        ...cur, layers: nextLayers, selectedId: layer.id,
+        ...(frameLoop && !syncWWithState
+          ? { stateOverrides: mergeOverrides(cur.stateOverrides as any, frameLoopOverrides(layerId)) }
+          : {}),
+      } as CADoc;
       if (syncWWithState && frameCount > 0) {
         const { initial, final } = syncVideoFrameZValues(frameCount);
         const targetIds = Array.from({ length: frameCount }, (_, i) => `${layerId}_frame_${i}`);
-        const nextOverrides = { ...(cur.stateOverrides || {}) } as Record<string, Array<{ targetId: string; keyPath: string; value: number | string }>>;
+        const nextOverrides = { ...((next.stateOverrides as any) || cur.stateOverrides || {}) } as Record<string, Array<{ targetId: string; keyPath: string; value: number | string }>>;
         const setState = (state: string, values: number[]) => {
           const states = cur.appearanceSplit ? [`${state} Dark`, `${state} Light`] : [state];
           for (const st of states) {
@@ -2147,7 +2284,7 @@ const loadDepthMaskSource = useCallback(async () => {
       for (const [state, list] of Object.entries(floating.stateOverrides || {})) {
         baseOverrides[state] = progress ? [...list] : list.filter((o) => !(o.targetId === rootId && o.keyPath === "timeOffset"));
       }
-      const nextOverrides = mergeEffectOverrides(baseOverrides, effectOverridesFor(rootId, opts.locked, opts.home, progress, duration));
+      const nextOverrides = mergeEffectOverrides(baseOverrides, effectOverridesFor(rootId, opts.locked, opts.home, progress, duration, getEffectScheme(effectId)?.desktopLoop ? 0 : undefined));
       return {
         ...prev,
         activeCA: "floating",
@@ -2186,7 +2323,7 @@ const loadDepthMaskSource = useCallback(async () => {
     setEffectStatus("正在加特效…");
     try {
       const { buildEffectPlanFor, effectRootId } = await import("@/lib/effects");
-      const { plan, label, progressByDefault } = await buildEffectPlanFor(effectId, { canvasWidth: canvasW, canvasHeight: canvasH, geometryFlipped });
+      const { plan, label, progressByDefault, desktopLoop } = await buildEffectPlanFor(effectId, { canvasWidth: canvasW, canvasHeight: canvasH, geometryFlipped });
       const rootId = effectRootId(effectId);
       // 导入的特效默认带上滑进度（动画跟着手指走、不循环），内置默认不带；
       // 调用方传了 progress 就听调用方的。
@@ -2204,7 +2341,7 @@ const loadDepthMaskSource = useCallback(async () => {
         const nextFloatingBase = stripEffect(prev.docs.floating, rootId);
         const nextOverrides = mergeEffectOverrides(
           { ...(nextFloatingBase.stateOverrides || {}) },
-          effectOverridesFor(rootId, locked, home, progress, duration),
+          effectOverridesFor(rootId, locked, home, progress, duration, desktopLoop ? 0 : undefined),
         );
         const nextFloating: CADoc = {
           ...nextFloatingBase,
@@ -3020,6 +3157,7 @@ const loadDepthMaskSource = useCallback(async () => {
     addGradientLayer,
     addVideoLayerFromFile,
     addVideoLayer,
+    convertVideoToFrameLayers,
     runOneClickBloom,
     bloomRunning,
     bloomStatus,
@@ -3058,6 +3196,8 @@ const loadDepthMaskSource = useCallback(async () => {
     copyFromPhoneVariant,
     selectLayer,
     setCanvasSize,
+    activeOrientation,
+    switchOrientation,
     openLayerDetailRequest,
     requestOpenLayerDetail,
     deleteLayer,
@@ -3096,6 +3236,7 @@ const loadDepthMaskSource = useCallback(async () => {
     addGradientLayer,
     addVideoLayerFromFile,
     addVideoLayer,
+    convertVideoToFrameLayers,
     runOneClickBloom,
     bloomRunning,
     bloomStatus,
@@ -3134,6 +3275,8 @@ const loadDepthMaskSource = useCallback(async () => {
     copyFromPhoneVariant,
     selectLayer,
     setCanvasSize,
+    activeOrientation,
+    switchOrientation,
     openLayerDetailRequest,
     requestOpenLayerDetail,
     deleteLayer,

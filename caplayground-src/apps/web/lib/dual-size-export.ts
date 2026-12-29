@@ -14,6 +14,7 @@
 // 尺寸类 964w-678h@3x~iphone。
 import type JSZip from "jszip";
 import { IPHONE_SIZE_SUFFIX, wallpaperSizeSuffix } from "@/lib/ca/wallpaper-size";
+import { docForOrientation } from "@/lib/orientation-layout";
 
 export const IPAD_EXPORT_W = 820;
 export const IPAD_EXPORT_H = 1180;
@@ -235,9 +236,10 @@ export function buildScaledExportDoc(
   const s = Math.min(targetW / srcW, targetH / srcH);
   const fillFullBleed = !!opts?.fillFullBleed;
   // 铺满原画布的图片图层才填满新画布（贴纸类小图层不算，照常等比缩）。
+  // 图片和视频都算：视频图层以前被漏掉，手机竖视频切到 iPad 横屏只剩中间一条。
   const isFullBleedImage = (l: any): boolean =>
     fillFullBleed &&
-    l?.type === "image" &&
+    (l?.type === "image" || l?.type === "video") &&
     l.size && typeof l.size === "object" &&
     (l.size.w ?? 0) >= srcW * 0.99 &&
     (l.size.h ?? 0) >= srcH * 0.99;
@@ -397,7 +399,8 @@ export function buildVariantDoc(
   // 导出也铺满：跟编辑器 viewDoc 一样传 fillFullBleed，铺满图层尺寸改成新画布、
   // 没换图的同时写 contentsRect 裁切，真机按默认拉伸填满框也不会变形。
   // 单套导出不走这里，老行为不动。
-  return buildScaledExportDoc(docLike, variant.width, variant.height, variant.id, { fillFullBleed: true });
+  const oriented = docForOrientation(docLike, variant.width > variant.height ? "landscape" : "portrait");
+  return buildScaledExportDoc(oriented, variant.width, variant.height, variant.id, { fillFullBleed: true });
 }
 
 // 等长字节替换：跟两处导出里已有的那份一模一样（NSKeyedArchiver 二进制 plist 用）。

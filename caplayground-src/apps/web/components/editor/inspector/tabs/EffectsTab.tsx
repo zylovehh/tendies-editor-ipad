@@ -64,6 +64,9 @@ export function EffectsSection() {
 
   return (
     <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">
+        桌面循环层：飘雪、粒子、呼吸光、光环，锁屏和桌面都动，休眠时自动隐藏。视频导入会自动抽帧转图层循环，这里是另外加的环境动效。
+      </p>
       {schemes.map((s) => {
         const applied = isApplied(s.id);
         const lockedOn = toggleOf(s.id, "Locked");
@@ -74,6 +77,7 @@ export function EffectsSection() {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-sm font-medium">{s.label}</div>
+                <div className="text-xs text-muted-foreground">{s.description}</div>
               </div>
               <Switch
                 checked={applied}
@@ -105,6 +109,9 @@ export function EffectsSection() {
                     onCheckedChange={(checked) => setEffectStates(s.id, { locked: lockedOn, home: checked, progress: progressOn })}
                   />
                 </div>
+                {s.desktopLoop && (
+                  <p className="text-xs text-muted-foreground">休眠时隐藏，不用管。</p>
+                )}
                 <div className="flex items-center justify-between">
                   <Label>跟上滑进度</Label>
                   <Switch

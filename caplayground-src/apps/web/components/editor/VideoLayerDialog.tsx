@@ -14,6 +14,8 @@ import { Slider } from "@/components/ui/slider";
 import { VideoLayer } from "@/lib/ca/types";
 import { extractVideoFrames, extractGifFrames, MAX_LOOP_FRAMES, MAX_UNLOCK_FRAMES } from "@/lib/video-frames";
 import { DEFAULT_SYNC_STATE_FRAME_MODE } from "@/lib/video-sync";
+import { CANVAS_PRESETS, canvasPresetById, canvasPresetForSize, type CanvasPresetId } from "@/lib/canvas-presets";
+import { MAX_FRAME_LOOP_FRAMES, FRAME_LOOP_MAX_FPS } from "@/lib/video-sync";
 
 interface VideoLayerDialogProps {
   setVideoLayerIsOpen: (open: boolean) => void;
@@ -44,9 +46,20 @@ export default function VideoLayerDialog({
 }: VideoLayerDialogProps) {
   const maxDuration = 12;
 
-  const { addVideoLayer, doc } = useEditor()
+  const { addVideoLayer, doc, setCanvasSize } = useEditor()
   const canvasW = doc?.meta.width || 390;
   const canvasH = doc?.meta.height || 844;
+  // 画布三档：手机 / iPad 竖屏 / iPad 横屏。选了和当前项目不一样的档，
+  // 创建时先把项目画布换过去（已有图层等比居中，不变形），视频按新画布铺满。
+  // 'current' = 自定义尺寸项目，保持当前画布，不硬套三档。
+  const [canvasPreset, setCanvasPreset] = useState<CanvasPresetId | "current">("phone");
+  const preset = canvasPreset === "current" ? null : canvasPresetById(canvasPreset);
+  const targetW = preset?.width ?? canvasW;
+  const targetH = preset?.height ?? canvasH;
+  const [coverCrop, setCoverCrop] = useState<boolean>(true);
+  // 自动抽帧转图层（默认开）：视频自己抽帧成帧图层，桌面循环播；
+  // 和锁屏同步同一套帧子图层。与解锁同步播二选一。
+  const [frameLoop, setFrameLoop] = useState<boolean>(true);
   const videoInputRef = useRef<HTMLInputElement>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
 
@@ -71,7 +84,9 @@ export default function VideoLayerDialog({
   // 与解锁同步播（开花视频）：跟着锁屏/解锁切换播，帧数上限 120（V1.9.0 规矩）；
   // 不勾就是循环播，上限 400。勾上后重新按 120 抽帧。
   const [syncWithState, setSyncWithState] = useState<boolean>(false);
-  const maxFrames = syncWithState ? MAX_UNLOCK_FRAMES : MAX_LOOP_FRAMES;
+  const maxFrames = syncWithState ? MAX_UNLOCK_FRAMES : frameLoop ? MAX_FRAME_LOOP_FRAMES : MAX_LOOP_FRAMES;
+  // 抽帧转图层时帧率封顶 15、最多 60 帧，控包体积。
+  const effectiveFps = frameLoop && !syncWithState ? Math.min(Number(fps), FRAME_LOOP_MAX_FPS) : Number(fps);
   const isGif = /image\/gif/i.test(videoFile?.type || '') || /\.gif$/i.test(videoFile?.name || '');
   // 帧文件后缀：视频用 .jpg、GIF 用 .webp（2026-12-10 修）：
   // Safari/WKWebView 的 canvas 编不了 WebP，toDataURL('image/webp', quality)
@@ -108,7 +123,11 @@ export default function VideoLayerDialog({
     setDuration(0);
     setResizeVideo(true);
     setQuality(0.85);
-    setFrameScale(1);
+    setCoverCrop(true);
+    setFrameLoop(true);
+    const cur = canvasPresetForSize(canvasW, canvasH);
+    setCanvasPreset(cur?.id ?? "current");
+    setFrameScale(cur?.defaultFrameScale ?? 1);
     setSyncWithState(false);
     if (videoInputRef.current) {
       videoInputRef.current.value = '';
@@ -162,11 +181,12 @@ export default function VideoLayerDialog({
           // GIF 固定 15 帧/秒；帧按清晰度倍率存（1 倍画布像素、3 倍 3 倍像素）；同步播时同样只取前 120 帧。
           const res = await extractGifFrames(videoFile, {
             maxFrames,
-            canvasWidth: canvasW * frameScale,
-            canvasHeight: canvasH * frameScale,
+            canvasWidth: targetW * frameScale,
+            canvasHeight: targetH * frameScale,
             framePrefix,
             frameExtension,
             quality,
+            coverCrop,
             signal,
             onProgress: (current, total) => { setCurrentFrame(current); setFrameCount(total); },
           });
@@ -184,14 +204,15 @@ export default function VideoLayerDialog({
         } else {
           // 视频逐帧解成图片存：帧按清晰度倍率存（1 倍画布像素、3 倍 3 倍像素），循环视频最多 400 帧、解锁同步最多 120 帧。
           const res = await extractVideoFrames(videoFile, {
-            selectedFps: Number(fps),
+            selectedFps: effectiveFps,
             maxFrames,
-            canvasWidth: canvasW * frameScale,
-            canvasHeight: canvasH * frameScale,
+            canvasWidth: targetW * frameScale,
+            canvasHeight: targetH * frameScale,
             framePrefix,
             frameExtension,
             quality,
             resize: resizeVideo,
+            coverCrop,
             signal,
             onProgress: (current, total) => { setCurrentFrame(current); setFrameCount(total); },
           });
@@ -224,7 +245,7 @@ export default function VideoLayerDialog({
     };
 
     extractFrames();
-  }, [videoFile, fps, resizeVideo, quality, syncWithState, maxFrames, frameScale]);
+  }, [videoFile, fps, effectiveFps, resizeVideo, quality, syncWithState, maxFrames, frameScale, targetW, targetH, coverCrop]);
 
   const handleCreateVideoLayer = async () => {
     if (videoFile) {
@@ -241,7 +262,10 @@ export default function VideoLayerDialog({
         contentsScale: frameScale,
         // 勾了“与解锁同步播”，帧图层跟着锁屏/解锁切（和检查器开关同一套）。
         ...(syncWithState ? { syncWWithState: true, syncStateFrameMode: { ...DEFAULT_SYNC_STATE_FRAME_MODE } } : {}),
+        // 自动抽帧转图层：帧子图层轮流显示，桌面循环播。
+        ...(!syncWithState && frameLoop && !isGif ? { frameLoop: true, name: `${videoFile.name}（自动抽帧·${frameAssets.length}帧）` } : {}),
       };
+      if (targetW !== canvasW || targetH !== canvasH) setCanvasSize(targetW, targetH);
       addVideoLayer(newVideoLayer, width, height, frameAssets);
       setVideoLayerIsOpen(false);
     }
@@ -255,9 +279,9 @@ export default function VideoLayerDialog({
           只改这个弹窗，不动共享 Dialog。 */}
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto [@media(max-height:500px)]:gap-2 [@media(max-height:500px)]:p-4">
         <DialogHeader>
-          <DialogTitle>视频图层</DialogTitle>
+          <DialogTitle>导入视频</DialogTitle>
           <DialogDescription>
-            上传视频或 GIF 创建视频图层，视频会被转成一帧帧图片。
+            选好画布尺寸，视频铺满导入、自己抽帧转成图层，桌面循环播。
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[1fr_auto] gap-2">
@@ -289,7 +313,58 @@ export default function VideoLayerDialog({
             </SelectContent>
           </Select>
         </div>
-        {videoFile && !isGif &&
+        <div className="space-y-1.5">
+          <Label>画布尺寸</Label>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="画布尺寸">
+            {CANVAS_PRESETS.map((cp) => (
+              <Button
+                key={cp.id}
+                type="button"
+                variant={canvasPreset === cp.id ? "default" : "outline"}
+                className="h-auto flex-col gap-0.5 py-2"
+                aria-pressed={canvasPreset === cp.id}
+                onClick={() => { setCanvasPreset(cp.id); setFrameScale(cp.defaultFrameScale); }}
+              >
+                <span className="text-sm font-medium">{cp.label}</span>
+                <span className="text-xs opacity-80">{cp.width}×{cp.height}</span>
+              </Button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {canvasPreset === "current"
+              ? `当前项目是自定义尺寸 ${canvasW}×${canvasH}，选上面任意一档就会换过去。`
+              : targetW !== canvasW || targetH !== canvasH
+                ? `创建时会把项目画布换成 ${targetW}×${targetH}，已有图层等比居中、不变形。`
+                : `视频按 ${targetW}×${targetH} 铺满。`}
+          </p>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Checkbox id="cover-crop" checked={coverCrop} onCheckedChange={(checked: boolean) => setCoverCrop(checked)} />
+            <Label htmlFor="cover-crop">铺满画布（居中裁切，人物不变形）</Label>
+          </div>
+          <p className="text-xs text-muted-foreground pl-6">
+            关掉就保持老样子：视频等比缩进画布，可能只占中间一条。
+          </p>
+        </div>
+        {!isGif && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Checkbox id="frame-loop" checked={frameLoop && !syncWithState} disabled={syncWithState} onCheckedChange={(checked: boolean) => setFrameLoop(checked)} />
+              <Label htmlFor="frame-loop">自动抽帧转图层（桌面循环）</Label>
+            </div>
+            <p className="text-xs text-muted-foreground pl-6">
+              视频自己抽帧成一层层帧图层（和锁屏同步同一套做法），锁屏和桌面都循环播，休眠变暗。帧率最高 {FRAME_LOOP_MAX_FPS}、最多 {MAX_FRAME_LOOP_FRAMES} 帧，包不会太大。
+            </p>
+            {isLoading && (
+              <p className="text-xs text-muted-foreground pl-6">正在抽帧… {currentFrame}/{frameCount} 帧</p>
+            )}
+            {!isLoading && frameAssets.length > 0 && frameLoop && !syncWithState && (
+              <p className="text-xs text-muted-foreground pl-6">已抽 {frameAssets.length} 帧，导入后展开图层就能看到每一帧。</p>
+            )}
+          </div>
+        )}
+        {videoFile && !isGif && !coverCrop &&
           <div className="flex items-center gap-2">
             <Checkbox id="resize-video" checked={resizeVideo} onCheckedChange={(checked: boolean) => setResizeVideo(checked)} />
             <Label htmlFor="resize-video">调整到画布尺寸</Label>
@@ -318,12 +393,13 @@ export default function VideoLayerDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="1">标准（1 倍）</SelectItem>
-                  <SelectItem value="3">高清（3 倍）</SelectItem>
+                  <SelectItem value="2">高清（2 倍）</SelectItem>
+                  <SelectItem value="3">超清（3 倍）</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <p className="text-xs text-muted-foreground">
-              标准存画布像素（{canvasW}×{canvasH}），包小、手机解码轻松；高清存 3 倍（{canvasW * 3}×{canvasH * 3}），最清楚、包大。
+              按所选画布存：标准 {targetW}×{targetH}，高清 2 倍 {targetW * 2}×{targetH * 2}（iPad 正好真机像素），超清 3 倍 {targetW * 3}×{targetH * 3}，越清楚包越大。
             </p>
           </div>
         }
@@ -347,7 +423,7 @@ export default function VideoLayerDialog({
         <Label>时长：{duration.toFixed(2)} 秒</Label>
         {wasCapped && (
           <p className="text-xs text-muted-foreground">
-            视频较长，已按{syncWithState ? "解锁同步" : "循环"}上限取前 {maxFrames} 帧。
+            视频较长，已按{syncWithState ? "解锁同步" : frameLoop ? "抽帧转图层" : "循环"}上限取前 {maxFrames} 帧。
           </p>
         )}
         <div className="space-y-2">

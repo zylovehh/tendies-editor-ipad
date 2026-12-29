@@ -67,11 +67,14 @@ export function effectOverridesFor(
   home: boolean,
   progress: boolean,
   duration: number,
+  // 桌面循环层传 0：休眠隐藏，不跟锁屏开关走。不传保持老行为（休眠跟锁屏）。
+  sleepOpacity?: number,
 ): Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> {
   const end = effectProgressEnd(duration);
-  const at = (on: boolean, timeOffset: number) => {
+  const at = (on: boolean, timeOffset: number) => atValue(on ? 1 : 0, timeOffset);
+  const atValue = (opacity: number, timeOffset: number) => {
     const list: Array<{ targetId: string; keyPath: string; value: string | number }> = [
-      { targetId: rootId, keyPath: "opacity", value: on ? 1 : 0 },
+      { targetId: rootId, keyPath: "opacity", value: opacity },
     ];
     if (progress) list.push({ targetId: rootId, keyPath: "timeOffset", value: timeOffset });
     return list;
@@ -83,9 +86,9 @@ export function effectOverridesFor(
     Unlock: at(home, end),
     "Unlock Light": at(home, end),
     "Unlock Dark": at(home, end),
-    Sleep: at(locked, 0),
-    "Sleep Light": at(locked, 0),
-    "Sleep Dark": at(locked, 0),
+    Sleep: sleepOpacity === undefined ? at(locked, 0) : atValue(sleepOpacity, 0),
+    "Sleep Light": sleepOpacity === undefined ? at(locked, 0) : atValue(sleepOpacity, 0),
+    "Sleep Dark": sleepOpacity === undefined ? at(locked, 0) : atValue(sleepOpacity, 0),
   };
 }
 

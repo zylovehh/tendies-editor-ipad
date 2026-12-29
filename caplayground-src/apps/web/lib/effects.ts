@@ -32,7 +32,7 @@ export function effectRootId(effectId: string): string {
 }
 
 // 按特效 id 生成特效：找不到特效就报错，主流程弹 toast。
-export async function buildEffectPlanFor(effectId: string, input: EffectInput): Promise<{ plan: EffectPlan; schemeId: string; label: string; progressByDefault: boolean }> {
+export async function buildEffectPlanFor(effectId: string, input: EffectInput): Promise<{ plan: EffectPlan; schemeId: string; label: string; progressByDefault: boolean; desktopLoop: boolean }> {
   const scheme = getEffectScheme(effectId);
   if (!scheme) throw new Error(`特效找不到了：${effectId}`);
   const plan = await scheme.build(input, EFFECT_HELPERS);
@@ -45,5 +45,6 @@ export async function buildEffectPlanFor(effectId: string, input: EffectInput): 
     label: scheme.label,
     // 导入的特效默认带上滑进度，内置的默认不带；方案自己写了就听方案的。
     progressByDefault: scheme.progressByDefault ?? isImportedEffectScheme(effectId),
+    desktopLoop: scheme.desktopLoop === true,
   };
 }
