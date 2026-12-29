@@ -27,6 +27,7 @@ import { assetCache } from "@/hooks/use-asset-url";
 import { toast } from "@/hooks/use-toast";
 import { isDuoCanvas, checkSingleLayerCover, describeSingleLayerCover } from "@/lib/editor/duo-cover";
 import { VARIANTS, type VariantId, buildScaledExportDoc } from "@/lib/dual-size-export";
+import { switchDocOrientation, orientationOf, type Orientation } from "@/lib/orientation-layout";
 import { computeAbsoluteLTFor, getParentAbsContextFor, cssToPosition } from "./canvas-preview/utils/coordinates";
 import { applyInstantFade, INSTANT_FADE_STATE_OPACITY, instantFadeTimelineOverrides, instantFadeTransitionsFor } from "@/lib/ca/instantFade";
 import { bloomTransitionsFor } from "@/lib/bloom";
@@ -51,7 +52,7 @@ type CADoc = {
 };
 
 export type ProjectDocument = {
-  meta: Pick<CAProject, "id" | "name" | "width" | "height" | "background" | "geometryFlipped"> & { gyroEnabled?: boolean };
+  meta: Pick<CAProject, "id" | "name" | "width" | "height" | "background" | "geometryFlipped" | "dualOrientation" | "activeOrientation"> & { gyroEnabled?: boolean };
   activeCA: 'background' | 'floating' | 'wallpaper';
   docs: {
     background: CADoc;
@@ -160,6 +161,9 @@ export type EditorContextValue = {
   copyFromPhoneVariant: () => void;
   selectLayer: (id: string | null) => void;
   setCanvasSize: (width: number, height: number) => void;
+  // 横竖屏同时编辑：切方向记当前摆放、套另一方向摆放，图层共享。
+  activeOrientation: Orientation;
+  switchOrientation: (dir: Orientation) => void;
   // 双击图层打开详情页的请求号（每次双击 +1）+ 发请求的方法，见 selectLayer 旁的注释
   openLayerDetailRequest: number;
   requestOpenLayerDetail: (id: string) => void;
@@ -564,6 +568,21 @@ export function EditorProvider({
       };
       return { ...prev, meta: { ...prev.meta, width: w, height: h }, docs: nextDocs } as ProjectDocument;
     });
+  }, []);
+
+
+  const activeOrientation: Orientation = doc?.meta.activeOrientation
+    ?? orientationOf(doc?.meta.width || 390, doc?.meta.height || 844);
+  const switchOrientation = useCallback((dir: Orientation) => {
+    setDoc((prev) => {
+      if (!prev) return prev;
+      const cur = prev.meta.activeOrientation ?? orientationOf(prev.meta.width, prev.meta.height);
+      if (cur === dir && prev.meta.dualOrientation) return prev;
+      pushHistory(prev);
+      return switchDocOrientation(prev, dir) as ProjectDocument;
+    });
+    // iPad 尺寸时预览尺寸跟方向走，免得 viewDoc 再缩一遍。
+    setActiveVariant(dir === "landscape" ? "ipadLandscape" : "ipadPortrait");
   }, []);
 
   // 双击图层打开详情页（检查器）的请求：画布上的双击只发一个递增的请求号，
@@ -3177,6 +3196,8 @@ const loadDepthMaskSource = useCallback(async () => {
     copyFromPhoneVariant,
     selectLayer,
     setCanvasSize,
+    activeOrientation,
+    switchOrientation,
     openLayerDetailRequest,
     requestOpenLayerDetail,
     deleteLayer,
@@ -3254,6 +3275,8 @@ const loadDepthMaskSource = useCallback(async () => {
     copyFromPhoneVariant,
     selectLayer,
     setCanvasSize,
+    activeOrientation,
+    switchOrientation,
     openLayerDetailRequest,
     requestOpenLayerDetail,
     deleteLayer,

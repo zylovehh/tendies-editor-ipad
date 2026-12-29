@@ -52,7 +52,7 @@ export function SettingsPanel({
   const [showAlignButtons, setShowAlignButtons] = useLocalStorage<boolean>("caplay_settings_show_align_buttons", false);
   const [uiDensity, setUiDensity] = useLocalStorage<'default' | 'compact'>("caplay_settings_ui_density", 'compact');
   const [dragSensitivity, setDragSensitivity] = useLocalStorage<number>("caplay_settings_drag_sensitivity", 3);
-  const { doc, setCanvasSize } = useEditor();
+  const { doc, setCanvasSize, activeOrientation, switchOrientation } = useEditor();
   const [canvasW, setCanvasW] = useState<string>('');
   const [canvasH, setCanvasH] = useState<string>('');
   // 检查更新：App 里本版号问原生要（桥没接上时留空，走下面原来的 Version 行）。
@@ -227,6 +227,25 @@ export function SettingsPanel({
               应用画布尺寸
             </Button>
             <p className="text-xs text-muted-foreground">改完画布后，图层会自动等比缩放并居中，导出即用新尺寸；个别图层想微调再手动拖。</p>
+          </div>
+
+          {/* 横竖屏同时编辑 */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">横竖屏同时编辑</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <Button variant={activeOrientation === 'portrait' ? 'default' : 'outline'}
+                onClick={() => { switchOrientation('portrait'); setCanvasW('820'); setCanvasH('1180'); }}>
+                竖屏画布 820×1180
+              </Button>
+              <Button variant={activeOrientation === 'landscape' ? 'default' : 'outline'}
+                onClick={() => { switchOrientation('landscape'); setCanvasW('1180'); setCanvasH('820'); }}>
+                横屏画布 1180×820
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              一个工程横竖两画布，图层是同一套；位置大小横竖各记一份，切换自动套对应摆放。
+              改图层内容两边一起变，拖位置改大小只改当前方向。导出横竖两套各用各的摆放。
+            </p>
           </div>
           {/* Interface Density */}
           <div className="space-y-4">

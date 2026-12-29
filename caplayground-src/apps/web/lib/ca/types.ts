@@ -12,6 +12,9 @@ export type CAProject = {
   background?: string;
   // Flip Geometry for the root layer (0 = bottom-left origin, 1 = top-left origin)
   geometryFlipped?: 0 | 1;
+  // 横竖屏同时编辑：一个工程两画布，当前方向和是否已开双方向。
+  dualOrientation?: boolean;
+  activeOrientation?: 'portrait' | 'landscape';
 };
 
 
@@ -113,6 +116,8 @@ export type LayerBase = {
   depthMap?: string;
   // 参数是导入旧包时按视差表反推的（切层/边缘/拉伸是默认值、不是原值），界面要明说。
   depthRecovered?: boolean;
+  // 横竖各记一套摆放（位置大小旋转缩放），图层内容共享。
+  orientationLayout?: Partial<Record<'portrait'|'landscape', { position: Vec2; size: Size; rotation?: number; scale?: number; scaleX?: number; scaleY?: number }>>;
   animations?: Animations;
   blendMode?: string;
   filters?: Filter[];
