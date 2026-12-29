@@ -173,6 +173,7 @@ interface UseVideoFramesOptions {
   frameCount: number;
   framePrefix: string;
   frameExtension: string;
+  frameFiles?: string[];
   skip?: boolean;
 }
 
@@ -186,6 +187,7 @@ export function useVideoFrames({
   frameCount,
   framePrefix,
   frameExtension,
+  frameFiles,
   skip = false,
 }: UseVideoFramesOptions): UseVideoFramesResult {
   const { doc } = useEditor();
@@ -216,8 +218,10 @@ export function useVideoFrames({
       for (let i = 0; i < frameCount; i++) {
         if (cancelled) return;
 
-        const frameAssetId = `${videoId}_frame_${i}`;
-        const frameName = `${framePrefix}${i}${frameExtension}`;
+        const frameName = frameFiles?.[i]
+          ? String(frameFiles[i]).split("/").pop() as string
+          : `${framePrefix}${i}${frameExtension}`;
+        const frameAssetId = `${videoId}_frame_${i}_${frameName}`;
 
         const cached = assetCache.get(frameAssetId);
         if (cached) {
@@ -269,7 +273,7 @@ export function useVideoFrames({
     return () => {
       cancelled = true;
     };
-  }, [videoId, frameCount, framePrefix, frameExtension, projectId, projectName, skip]);
+  }, [videoId, frameCount, framePrefix, frameExtension, frameFiles, projectId, projectName, skip]);
 
   return { frames, loading };
 }

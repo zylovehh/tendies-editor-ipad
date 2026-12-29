@@ -23,7 +23,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { Trash2, Edit3, Plus, Folder, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, Cloud, MoreVertical, Smartphone, Grid3x3, List, Eye } from "lucide-react";
+import { Trash2, Edit3, Plus, Folder, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, Cloud, MoreVertical, Smartphone, Grid3x3, List, Eye, Shrink } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { getDevicesByCategory } from "@/lib/devices";
@@ -45,7 +45,7 @@ type TendiesBundle = {
 };
 import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile } from "@/lib/storage";
 import { nsSave, nsSaveVerified, nsLoadTextIfExists, nsLoadBytesIfExists, nsDelete } from "@/lib/native-storage";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs, projectDocToJson, PROJECT_JSON_PATH } from "@/lib/project-json";
 import type { ProjectJson, ProjectJsonDoc } from "@/lib/project-json";
 import {
   Select,
@@ -88,6 +88,11 @@ function ProjectsContent() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const router = useRouter();
   const [isSelectMode, setIsSelectMode] = useState(false);
+  // 一键压缩（项目列表顶栏）：没选项目时压全部本机项目，选了只压选中的。
+  const [compressRunning, setCompressRunning] = useState(false);
+  const compressRunningRef = useRef(false);
+  const [compressStatus, setCompressStatus] = useState<string | null>(null);
+  const [compressResult, setCompressResult] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [uploadMode, setUploadMode] = useState(false);
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
@@ -1387,6 +1392,81 @@ function ProjectsContent() {
     return () => { delete (window as any).__nativeImportTendies; };
   }, [importTendiesBlob]);
 
+  // 一键压缩图层素材：压工程本身，导出自然变小。画质优先，肉眼看不出为准：
+  // 帧图缩到显示宽、重复素材合并、无透明转高质量 JPEG、透明保真彩、删垃圾。
+  const runOneClickCompress = async () => {
+    if (compressRunningRef.current) return;
+    const targets = (isSelectMode && selectedIds.length > 0
+      ? mergedProjects.filter((p) => selectedIds.includes(p.id))
+      : mergedProjects
+    ).filter((p) => !p.isCloudOnly);
+    if (targets.length === 0) {
+      setCompressResult("没有可压缩的本机项目。");
+      return;
+    }
+    compressRunningRef.current = true;
+    setCompressRunning(true);
+    setCompressResult(null);
+    try {
+      const { compressProjectAssets, deleteObsoletePaths, formatBytes } = await import("@/lib/project-compress");
+      let before = 0, after = 0, merged = 0, converted = 0, resized = 0, junk = 0;
+      let doneProjects = 0, skipped = 0;
+      const failed: string[] = [];
+      for (const project of targets) {
+        setCompressStatus(`正在压缩「${project.name}」…（${doneProjects + 1}/${targets.length}）`);
+        try {
+          const text = await nsLoadTextIfExists(project.id, PROJECT_JSON_PATH);
+          if (!text) { skipped++; continue; }
+          const proj = await getProject(project.id);
+          const meta = {
+            id: project.id,
+            name: proj?.name || project.name,
+            width: proj?.width || project.width || 390,
+            height: proj?.height || project.height || 844,
+            background: "#e5e7eb",
+            geometryFlipped: 0 as 0 | 1,
+            gyroEnabled: (proj as any)?.gyroEnabled ?? false,
+          };
+          const doc = jsonToProjectDoc(JSON.parse(text), meta as any);
+          const { newDoc, result, obsoletePaths } = await compressProjectAssets(
+            doc as any, project.id,
+            (d, t) => setCompressStatus(`正在压缩「${project.name}」… 素材 ${d}/${t}`),
+          );
+          // 先存新引用，再删旧文件，中途失败不丢图。
+          await nsSaveVerified(project.id, PROJECT_JSON_PATH, JSON.stringify(projectDocToJson(newDoc as any)));
+          await deleteObsoletePaths(project.id, obsoletePaths);
+          before += result.beforeBytes;
+          after += result.afterBytes;
+          merged += result.mergedCount;
+          converted += result.convertedCount;
+          resized += result.resizedCount;
+          junk += result.junkCount;
+          doneProjects++;
+        } catch (e) {
+          failed.push(project.name);
+        }
+      }
+      const pct = before > 0 ? Math.round((1 - after / before) * 100) : 0;
+      const parts: string[] = [];
+      if (merged) parts.push(`合并重复 ${merged} 张`);
+      if (converted) parts.push(`转高质量 JPEG ${converted} 张`);
+      if (resized) parts.push(`缩到显示宽 ${resized} 张`);
+      if (junk) parts.push(`删垃圾 ${junk} 个`);
+      let text = after < before
+        ? `压好了（${doneProjects} 个项目）：${formatBytes(before)} → ${formatBytes(after)}，小了 ${pct}%${parts.length ? `（${parts.join("、")}）` : ""}。画质优先，肉眼看不出。`
+        : `已经很小了（${doneProjects} 个项目）：${formatBytes(before)}，没再压。画质优先，压不动就不硬压。`;
+      if (skipped) text += ` ${skipped} 个项目还没在本机打开过，跳过了。`;
+      if (failed.length) text += ` ${failed.length} 个没压成（${failed.join("、")}），工程没动。`;
+      setCompressResult(text);
+    } catch (e) {
+      setCompressResult(`压缩没完成：${e instanceof Error ? e.message : String(e)}。工程没动。`);
+    } finally {
+      compressRunningRef.current = false;
+      setCompressRunning(false);
+      setCompressStatus(null);
+    }
+  };
+
   const openBulkDelete = () => {
     setDeleteFromDevice(true);
     setDeleteFromCloud(false);
@@ -1463,10 +1543,24 @@ function ProjectsContent() {
   };
 
   return (
-    <div className="container mx-auto px-2 sm:px-4 py-4" style={{ paddingTop: "max(16px, env(safe-area-inset-top))" }}>
+    <div className="container mx-auto px-2 sm:px-4 pt-4 pb-24" style={{ paddingTop: "max(16px, env(safe-area-inset-top))" }}>
       {/* 顶栏别挡时间栏：页面顶部留出刘海/灵动岛的高度，内容从状态栏下面开始。
           “我的项目”大标题、说明文字、本地桥那行都已去掉（用户要求），顶上只剩搜索框那一行；
           桥本身的连接逻辑没动（存项目还走它），只删了界面上那一行。 */}
+      {/* 壁纸交流群（壁纸匣同款）：左下角固定悬浮，不随列表滚动；
+        蓝色企鹅 + 流光字，点整条跳 QQ 加群。列表底部留了空，滚动时不挡项目卡操作。 */}
+      <a
+        href="mqqapi://card/show_pslcard?src_type=internal&version=1&uin=153226955&card_type=group&source=qrcode"
+        data-group-entry
+        aria-label="壁纸交流群，QQ 群 153226955，点开加群"
+        title="壁纸交流群 QQ 群 153226955"
+        className="fixed left-3 z-40 flex items-center gap-2.5 rounded-xl border border-white/10 bg-black/55 px-3.5 py-2 backdrop-blur-md active:scale-[0.97] transition-transform"
+        style={{ bottom: "calc(env(safe-area-inset-bottom) + 12px)" }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/qq-penguin-blue.png" alt="" className="h-7 w-7 object-contain" />
+        <span className="caplay-qq-flow-text text-sm font-light">壁纸交流群</span>
+      </a>
       <div className="max-w-7xl mx-auto">
         {/* 工具栏固定在顶部：下滑列表时搜索框和按钮不跟着滚走（sticky + 玻璃底，内容从下面滑过时能看清）。 */}
       <div className="caplay-glass sticky top-0 z-30 mb-4 flex flex-col gap-2 p-3 md:flex-row md:items-center md:justify-between">
@@ -1631,11 +1725,6 @@ function ProjectsContent() {
             />
             {!isSelectMode && (
               <>
-                <Button variant="outline" className="caplay-pill max-md:flex-1 max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap" asChild>
-                  <a href="/wallpapers.html">
-                    <ArrowRight className="h-4 w-4 mr-1" /> 壁纸
-                  </a>
-                </Button>
                 {/* 网页预览入口：进查看器图库（和项目同一套本机存储），
                     点任意一张看锁屏效果；from=projects 让图库顶上出“项目”返回键。 */}
                 <Button variant="outline" className="caplay-pill max-md:flex-1 max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap" asChild>
@@ -1649,6 +1738,17 @@ function ProjectsContent() {
                 <Button variant="outline" className="caplay-pill max-md:flex-1 max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap" onClick={() => setIsCreateOpen(true)}>
                   <Plus className="h-4 w-4 mr-1" /> 新建
                 </Button>
+                {/* 一键压缩：手机上单独第二行整行，不跟第一行挤。交流群在左下角固定悬浮。 */}
+                <Button
+                  variant="outline"
+                  className="caplay-pill max-md:basis-full max-md:min-w-0 max-md:px-1 max-md:justify-center whitespace-nowrap"
+                  disabled={compressRunning}
+                  onClick={runOneClickCompress}
+                  data-one-click-compress
+                  title="把全部项目的图层素材压小：帧图缩到显示宽、重复的合并、无透明转高质量 JPEG、透明保真彩、删垃圾。画质优先，肉眼看不出；选了项目就只压选中的"
+                >
+                  <Shrink className="h-4 w-4 mr-1" /> {compressRunning ? "压缩中…" : "一键压缩"}
+                </Button>
               </>
             )}
             {isSelectMode && (
@@ -1659,6 +1759,16 @@ function ProjectsContent() {
                   disabled={selectedIds.length === 0}
                 >
                   <Trash2 className="h-4 w-4 mr-2" /> 删除 ({selectedIds.length})
+                </Button>
+                <Button
+                  onClick={runOneClickCompress}
+                  disabled={selectedIds.length === 0 || compressRunning}
+                  variant="outline"
+                  className="caplay-pill"
+                  data-one-click-compress
+                  title="只压缩选中的项目，画质优先，肉眼看不出"
+                >
+                  <Shrink className="h-4 w-4 mr-2" /> {compressRunning ? "压缩中…" : `一键压缩 (${selectedIds.length})`}
                 </Button>
                 <Button
                   onClick={handleUploadToDrive}
@@ -1672,6 +1782,15 @@ function ProjectsContent() {
             )}
           </div>
         </div>
+
+        {(compressStatus || compressResult) && (
+          <div
+            className="rounded-md border px-3 py-2 text-sm leading-snug"
+            data-compress-result
+          >
+            {compressStatus || compressResult}
+          </div>
+        )}
 
         {/* Create Project Dialog */}
         <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>

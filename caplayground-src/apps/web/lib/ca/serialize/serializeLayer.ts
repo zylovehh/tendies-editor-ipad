@@ -252,7 +252,11 @@ export function serializeLayer(
     let framePrefix = videoLayer.framePrefix ?? `${layer.id}_frame_`;
     let frameExtension = videoLayer.frameExtension || '.jpg';
     if (!frameExtension.startsWith('.')) frameExtension = `.${frameExtension}`;
-    const framePath = (idx: number) => `assets/${framePrefix}${idx}${frameExtension}`;
+    const explicitFrames = Array.isArray(videoLayer.frameFiles) && videoLayer.frameFiles.length === frameCount
+      ? videoLayer.frameFiles : null;
+    const framePath = (idx: number) => explicitFrames
+      ? `assets/${String(explicitFrames[idx]).split('/').pop()}`
+      : `assets/${framePrefix}${idx}${frameExtension}`;
 
     setAttr(el, 'caplayKind', 'video');
     setAttr(el, 'caplayFrameCount', frameCount);
@@ -261,6 +265,7 @@ export function serializeLayer(
     setAttr(el, 'caplayAutoReverses', autoReverses ? 1 : 0);
     setAttr(el, 'caplayFramePrefix', framePrefix);
     setAttr(el, 'caplayFrameExtension', frameExtension);
+    if (explicitFrames) setAttr(el, 'caplayFrameFiles', JSON.stringify(explicitFrames.map((f: string) => String(f).split('/').pop())));
     setAttr(el, 'caplaySyncWWithState', syncWWithState ? 1 : 0);
     setAttr(el, 'caplayFrameLoop', frameLoop ? 1 : 0);
     setAttr(el, 'caplaySyncStateFrameMode', JSON.stringify(syncStateFrameMode));

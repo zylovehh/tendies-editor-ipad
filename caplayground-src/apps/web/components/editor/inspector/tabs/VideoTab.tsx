@@ -113,6 +113,7 @@ export function VideoTab({
                   frameCount: selected.frameCount,
                   framePrefix: selected.framePrefix || `${selected.id}_frame_`,
                   frameExtension: selected.frameExtension || ".jpg",
+                  frameFiles: selected.frameFiles,
                   width: selected.size.w,
                   height: selected.size.h,
                   // 帧清晰度跟着图层走：3 倍帧的子图层写 contentsScale=3，1 倍写 1。

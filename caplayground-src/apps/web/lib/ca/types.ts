@@ -173,6 +173,9 @@ export type VideoLayer = LayerBase & {
   autoReverses?: boolean;
   framePrefix?: string;
   frameExtension?: string;
+  // 显式帧文件清单（一键压缩合并重复帧/改名后写）：有它就按清单找帧，
+  // 帧数不变、重复帧改指同一份文件；没有就按前缀+序号+后缀拼（老行为）。
+  frameFiles?: string[];
   calculationMode?: 'linear' | 'discrete';
   currentFrameIndex?: number;
   syncWWithState?: boolean;

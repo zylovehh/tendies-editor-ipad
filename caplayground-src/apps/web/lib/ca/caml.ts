@@ -574,6 +574,24 @@ function parseCAVideoLayer(el: Element): VideoLayer {
   framePrefix = framePrefix ?? `${base.id}_frame_`;
   frameExtension = frameExtension || '.jpg';
 
+  // 显式帧清单：一键压缩合并过重复帧的包，帧引用不再是前缀+序号，
+  // 按清单原样带回来，帧数不变、重复帧仍指同一份文件。
+  let frameFiles: string[] | undefined;
+  const frameFilesAttr = attr(el, 'caplayFrameFiles');
+  if (frameFilesAttr) {
+    try {
+      const parsed = JSON.parse(frameFilesAttr);
+      if (Array.isArray(parsed) && parsed.length === Math.max(0, Math.floor(frameCount ?? 0)) && parsed.length > 0) {
+        frameFiles = parsed.map((f: any) => String(f).split('/').pop() as string);
+      }
+    } catch { /* 清单坏了退回前缀拼帧 */ }
+  }
+  if (!frameFiles && frameRefs.length > 0 && frameRefs.length === Math.max(0, Math.floor(frameCount ?? 0))) {
+    const names = frameRefs.map((r) => r.split('/').pop() as string);
+    const sequential = names.every((n, i) => n === `${framePrefix}${i}${frameExtension}`);
+    if (!sequential) frameFiles = names;
+  }
+
   const layer: VideoLayer = {
     ...base,
     type: 'video',
@@ -583,6 +601,7 @@ function parseCAVideoLayer(el: Element): VideoLayer {
     autoReverses,
     framePrefix,
     frameExtension,
+    ...(frameFiles ? { frameFiles } : {}),
     syncWWithState,
     syncStateFrameMode,
     children,
@@ -932,6 +951,12 @@ function buildVideoLayerFromContentsAnimation(
     autoReverses: !!anim.autoReverses,
     framePrefix: framePrefix ?? `${base.id}_frame_`,
     frameExtension: frameExtension || '.jpg',
+    // 帧引用不是前缀+序号（合并过重复帧）就带显式清单，帧数不变。
+    ...((() => {
+      const names = anim.frames.map((r) => r.split('/').pop() as string);
+      const sequential = names.every((n, i) => n === `${framePrefix ?? `${base.id}_frame_`}${i}${frameExtension || '.jpg'}`);
+      return sequential ? {} : { frameFiles: names };
+    })()),
     // 帧序列默认离散；原动画写明 linear 的才按 linear。
     calculationMode: anim.calculationMode ?? 'discrete',
     children,

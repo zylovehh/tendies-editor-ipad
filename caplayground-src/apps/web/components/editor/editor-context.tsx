@@ -1196,6 +1196,7 @@ export function EditorProvider({
         videoId: layer.id, frameCount, fps,
         framePrefix: layer.framePrefix ?? `${layer.id}_frame_`,
         frameExtension: layer.frameExtension || ".jpg",
+        frameFiles: layer.frameFiles,
         width: canvasW, height: canvasH,
         contentsScale: layer.contentsScale,
       }),

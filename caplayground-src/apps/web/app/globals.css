@@ -1073,3 +1073,17 @@ button {
   max-height: 100%;
   align-self: stretch;
 }
+
+/* 壁纸交流群流光字（跟壁纸匣同款）：彩虹渐变从左往右流动，3 秒一圈 */
+.caplay-qq-flow-text {
+  background: linear-gradient(90deg, #22d3ee, #14b8a6, #3b82f6, #6366f1, #a855f7, #ec4899, #ef4444, #f97316, #eab308, #22c55e, #22d3ee);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: caplay-qq-flow 3s linear infinite;
+}
+@keyframes caplay-qq-flow {
+  from { background-position: 0% 50%; }
+  to { background-position: -200% 50%; }
+}

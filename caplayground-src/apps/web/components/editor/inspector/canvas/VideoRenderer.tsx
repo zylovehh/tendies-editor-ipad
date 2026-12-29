@@ -76,6 +76,7 @@ export default function VideoRenderer({
     frameCount,
     framePrefix: video.framePrefix || "",
     frameExtension: video.frameExtension || "",
+    frameFiles: video.frameFiles,
     skip: frameCount <= 1,
   });
 
