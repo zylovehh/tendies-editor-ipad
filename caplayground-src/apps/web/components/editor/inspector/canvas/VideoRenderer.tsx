@@ -1,17 +1,31 @@
 import { useTimeline } from "@/context/TimelineContext";
 import { VideoLayer } from "@/lib/ca/types";
 import useStateTransition from "@/hooks/use-state-transition";
-import { assetCache, useVideoFrames } from "@/hooks/use-asset-url";
+import { useVideoFrames } from "@/hooks/use-asset-url";
 import { useEditor } from "../../editor-context";
 
 interface VideoRendererProps {
   layer: VideoLayer;
 }
 
+// 取某一帧的地址；那一帧没加载到（文件缺失/截帧范围外）就退到最近的一帧，
+// 画布不能因为一帧缺失就白着。
+function frameSrcAt(frames: Map<number, string>, frameIndex: number): string | undefined {
+  const hit = frames.get(frameIndex);
+  if (hit || frames.size === 0) return hit;
+  let best = -1;
+  for (const idx of frames.keys()) {
+    if (best < 0 || Math.abs(idx - frameIndex) < Math.abs(best - frameIndex)) best = idx;
+  }
+  return best >= 0 ? frames.get(best) : undefined;
+}
+
 function SyncWithStateRenderer({
   video,
+  frames,
 }: {
   video: VideoLayer;
+  frames: Map<number, string>;
 }) {
   const { viewDoc, doc } = useEditor();
   const meta = (viewDoc ?? doc)?.meta;
@@ -34,8 +48,10 @@ function SyncWithStateRenderer({
   
   if (topChild.type === 'image') {
     const frameIndex = video.children.findIndex((child) => child.id === topChild.id);
-    const frameAssetId = `${video.id}_frame_${frameIndex}`;
-    const imageSrc = assetCache.get(frameAssetId);
+    // 帧图地址走 useVideoFrames 的 frames 表（加载完会触发重渲染），
+    // 别再自己拼缓存键去 assetCache 里捞：键的拼法一改（带文件名防旧图），
+    // 这边捞不到就整张画布白屏，检查器里却能看到图（2026-12-30 FWMN 实证）。
+    const imageSrc = frameSrcAt(frames, frameIndex);
     if (!imageSrc) return null;
     
     return (
@@ -83,7 +99,7 @@ export default function VideoRenderer({
   if (frameCount <= 1) return null;
   
   if (video.syncWWithState) {
-    return <SyncWithStateRenderer video={video} />;
+    return <SyncWithStateRenderer video={video} frames={frames} />;
   }
 
   let localT = (currentTime / 1000) % duration;
@@ -94,7 +110,7 @@ export default function VideoRenderer({
   }
 
   const frameIndex = Math.floor(localT * fps) % frameCount;
-  const src = frames.get(frameIndex);
+  const src = frameSrcAt(frames, frameIndex);
   
   if (loading || !src) return null;
   return (

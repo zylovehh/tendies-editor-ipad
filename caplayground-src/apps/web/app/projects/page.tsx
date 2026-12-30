@@ -45,7 +45,7 @@ type TendiesBundle = {
 };
 import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile } from "@/lib/storage";
 import { nsSave, nsSaveVerified, nsLoadTextIfExists, nsLoadBytesIfExists, nsDelete } from "@/lib/native-storage";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs, projectDocToJson, PROJECT_JSON_PATH } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs, layersFromImportedRoot, projectDocToJson, PROJECT_JSON_PATH } from "@/lib/project-json";
 import type { ProjectJson, ProjectJsonDoc } from "@/lib/project-json";
 import {
   Select,
@@ -1279,7 +1279,7 @@ function ProjectsContent() {
       const toDoc = (bundle: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any } | undefined): ProjectJsonDoc => {
         if (!bundle) return emptyProjectJsonDoc();
         const root = bundle.root as any;
-        const layers = Array.isArray(root.children) ? root.children : (root ? [root] : []);
+        const layers = layersFromImportedRoot(root, width, height);
         return {
           layers: normalizeLayerSrcTree(layers),
           selectedId: null,

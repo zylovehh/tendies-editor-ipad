@@ -35,6 +35,14 @@ export type LayerBase = {
   //（关羽包同款：视频图层 bounds 390×844 点、帧图 1170×2532、contentsScale=3），
   // 系统按这个倍率取图，3 倍帧才不会被当成 1 倍图。没有就不写（老行为）。
   contentsScale?: number;
+  // 内容图在图层框里怎么摆（contentsGravity）：resizeAspectFill 是按比例
+  // 裁切铺满框、resizeAspect 是按比例完整放进框、resize 是拉伸填满框，
+  // 其余是贴边/居中不缩放。导入时原样读回，画布按它画、导出原样写回；
+  // 没写就不存，画布走老行为（铺满画布的图 cover、其余 fill）。
+  contentsGravity?: string;
+  // 只显示内容图的一部分（contentsRect，单位坐标 x/y/w/h）：导入读回、
+  // 画布按它裁、导出原样写回。没写就不存。
+  contentsRect?: { x: number; y: number; w: number; h: number };
   speed?: number;
   // 图层本地时间偏移（秒）：Core Animation 里 timeOffset 会让这层
   // 及其子树的动画按这个时间点定格/ scrub。旧格式包靠切状态时
@@ -332,7 +340,9 @@ export type KeyPath =
   | 'anchorPoint.x'
   | 'anchorPoint.y'
   | 'colors'
-  | 'backgroundColor';
+  | 'backgroundColor'
+  | 'contentsRect.origin.x'
+  | 'contentsRect.origin.y';
 
 export type Animations = Array<Animation>;
 

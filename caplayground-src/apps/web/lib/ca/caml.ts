@@ -359,6 +359,21 @@ function parseLayerBase(el: Element): LayerBase {
     masksToBounds: parseBooleanAttr(el, 'masksToBounds') || 0,
     scale: 1,
     speed,
+    // 内容图摆法/裁切/像素倍率原样读回：以前全丢，contentsGravity=
+    // resizeAspectFill 的背景图导进来按 fill 拉伸、contentsRect 裁切
+    // 丢了整图挤进框、contentsScale 丢了导出清晰度对不上。
+    ...((() => {
+      const gravity = attr(el, 'contentsGravity');
+      const rect = parseNumberList(attr(el, 'contentsRect'));
+      const cScale = parseNumericAttr(el, 'contentsScale');
+      return {
+        ...(gravity ? { contentsGravity: gravity } : {}),
+        ...(rect.length === 4 && rect[2] > 0 && rect[3] > 0
+          ? { contentsRect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } }
+          : {}),
+        ...(typeof cScale === 'number' && cScale > 0 ? { contentsScale: cScale } : {}),
+      };
+    })()),
     ...(timeOffset !== undefined ? { timeOffset } : {}),
     ...(actions ? { actions } : {}),
   };
@@ -381,6 +396,30 @@ function parseLayerBase(el: Element): LayerBase {
       base.scale = 1;
       base.scaleX = scales.x;
       base.scaleY = scales.y;
+    }
+  }
+
+  // 缩放还有属性写法 transform.scale / transform.scale.xy /
+  // transform.scale.x / transform.scale.y（和 transform.rotation.z
+  // 同一套 keyPath 写法）：以前只认 transform="scale(...)"，属性写法
+  // 全丢。靠它放大铺满的背景图（anchor 在角上、position 偏移）导进来
+  // 缩回原尺寸，左偏、右露白、底露白，真机原包却铺满。属性写法后读、
+  // 盖过 transform 里的 scale，两边写的是同一个缩放、不能叠乘。
+  const scaleAttr = parseNumericAttr(el, 'transform.scale')
+    ?? parseNumericAttr(el, 'transform.scale.xy');
+  const scaleXAttr = parseNumericAttr(el, 'transform.scale.x');
+  const scaleYAttr = parseNumericAttr(el, 'transform.scale.y');
+  if (scaleAttr !== undefined || scaleXAttr !== undefined || scaleYAttr !== undefined) {
+    const sx = scaleXAttr ?? scaleAttr ?? 1;
+    const sy = scaleYAttr ?? scaleAttr ?? 1;
+    if (sx === sy) {
+      base.scale = sx;
+      delete base.scaleX;
+      delete base.scaleY;
+    } else {
+      base.scale = 1;
+      base.scaleX = sx;
+      base.scaleY = sy;
     }
   }
 
@@ -590,6 +629,21 @@ function parseCAVideoLayer(el: Element): VideoLayer {
     const names = frameRefs.map((r) => r.split('/').pop() as string);
     const sequential = names.every((n, i) => n === `${framePrefix}${i}${frameExtension}`);
     if (!sequential) frameFiles = names;
+  }
+  // 同步视频没有 contents 关键帧动画，帧引用只在帧子层各自的 src 里。
+  // 一键压缩合并过重复帧的包，子层 src 会重复指同一份文件（如第 2 帧指 _0.jpg、
+  // 包里没有 _1.jpg），只按前缀+序号拼帧会拼到不存在的文件、那几帧白掉；
+  // 子层数和帧数对得上时，按子层 src 原样带回显式清单（2026-12-30 FWMN 实证：
+  // 206 帧里 _1/_5/_194/_200/_205 五个文件被合并掉）。
+  if (!frameFiles && children.length > 0 && children.length === Math.max(0, Math.floor(frameCount ?? 0))) {
+    const names = children.map((c) => {
+      const src = (c as any).type === 'image' ? String((c as any).src || '') : '';
+      return src.split('/').pop() as string;
+    });
+    if (names.every((n) => !!n)) {
+      const sequential = names.every((n, i) => n === `${framePrefix}${i}${frameExtension}`);
+      if (!sequential) frameFiles = names;
+    }
   }
 
   const layer: VideoLayer = {
@@ -1089,6 +1143,14 @@ function parseCALayerAnimations(el: Element): Animations | undefined {
           }
         } else if (kp === 'transform.translation.x' || kp === 'transform.translation.y') {
           // 位移 scrub：粒子/碎片飞散的偏移差，存在 <values> 的 <real> 里，照缩放那支读。
+          const reals = Array.from(valuesNode.getElementsByTagNameNS(CAML_NS, 'real'));
+          for (const n of reals) {
+            const v = Number(n.getAttribute('value') || '');
+            vals.push(Number.isFinite(v) ? v : 0);
+          }
+        } else if (kp === 'contentsRect.origin.x' || kp === 'contentsRect.origin.y') {
+          // 图集换帧：裁切框原点一格一格挪（离散模式），值是单位坐标小数，
+          // 不能取整。旧代码没这个分支，值全丢、动画判死，导入就僵住不动。
           const reals = Array.from(valuesNode.getElementsByTagNameNS(CAML_NS, 'real'));
           for (const n of reals) {
             const v = Number(n.getAttribute('value') || '');

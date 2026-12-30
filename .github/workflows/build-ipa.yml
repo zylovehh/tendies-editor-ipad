@@ -69,4 +69,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.2.1-test TendiesEditor-unsigned.ipa --title "壁纸坊 V1.2.1/build91 测试" --notes "一键压缩项目、交流群左下固定、去掉壁纸按钮。" --prerelease || gh release upload v1.2.1-test TendiesEditor-unsigned.ipa --clobber
+          gh release create v1.2.2-test TendiesEditor-unsigned.ipa --title "壁纸坊 V1.2.2/build92 测试" --notes "导入包铺满裁切显示、内容摆法与裁切原样读回写回、图集换帧、同步视频帧修复、打开工程默认自身尺寸。" --prerelease || gh release upload v1.2.2-test TendiesEditor-unsigned.ipa --clobber

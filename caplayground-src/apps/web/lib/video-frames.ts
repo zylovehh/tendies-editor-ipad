@@ -457,16 +457,32 @@ export async function normalizeImportedVideoLayers(
       : (typeof layer.duration === 'number' && layer.duration > 0 && frameCount > 0
         ? frameCount / layer.duration
         : 30);
-    // ① 截断：多余的帧文件不存。
+    // 帧文件名：有显式清单（合并过重复帧）按清单，没有才按前缀+序号拼。
+    // 只拼序号会拼到被合并掉的不存在文件，缩图漏掉、截断删错。
+    const frameNameAt = (i: number) => (Array.isArray(layer.frameFiles) && layer.frameFiles[i]
+      ? String(layer.frameFiles[i]).split('/').pop() as string
+      : `${prefix}${i}${ext}`);
+    // ① 截断：多余的帧文件不存。清单跟着截到同长，不然长度和帧数对不上、
+    // 后面所有按清单取帧的地方都会把清单整份丢掉退回拼序号。
     if (frameCount > maxFrames) {
-      for (let i = maxFrames; i < frameCount; i++) delete assets[`${prefix}${i}${ext}`];
+      const keptNames = new Set<string>();
+      for (let i = 0; i < maxFrames; i++) keptNames.add(frameNameAt(i));
+      for (let i = maxFrames; i < frameCount; i++) {
+        const name = frameNameAt(i);
+        // 重复帧和保留帧共用同一份文件时不能删，删了保留帧也白掉。
+        if (!keptNames.has(name)) delete assets[name];
+      }
+      if (Array.isArray(layer.frameFiles)) layer.frameFiles = layer.frameFiles.slice(0, maxFrames);
       layer.frameCount = maxFrames;
       layer.duration = maxFrames / fps;
     }
-    // ② 超出画布的帧缩到画布像素。
+    // ② 超出画布的帧缩到画布像素。重复帧共用文件只缩一次。
     const kept = Math.max(0, Math.floor(layer.frameCount || 0));
+    const downscaledNames = new Set<string>();
     for (let i = 0; i < kept; i++) {
-      const name = `${prefix}${i}${ext}`;
+      const name = frameNameAt(i);
+      if (downscaledNames.has(name)) continue;
+      downscaledNames.add(name);
       const asset = assets[name];
       if (!asset) continue;
       const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
