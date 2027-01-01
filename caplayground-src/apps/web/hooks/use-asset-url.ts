@@ -173,6 +173,7 @@ interface UseVideoFramesOptions {
   frameCount: number;
   framePrefix: string;
   frameExtension: string;
+  frameFiles?: string[];
   skip?: boolean;
 }
 
@@ -186,6 +187,7 @@ export function useVideoFrames({
   frameCount,
   framePrefix,
   frameExtension,
+  frameFiles,
   skip = false,
 }: UseVideoFramesOptions): UseVideoFramesResult {
   const { doc } = useEditor();
@@ -194,7 +196,12 @@ export function useVideoFrames({
   const [frames, setFrames] = useState<Map<number, string>>(() => {
     const cached = new Map<number, string>();
     for (let i = 0; i < frameCount; i++) {
-      const url = assetCache.get(`${videoId}_frame_${i}`);
+      // 缓存键和下面写入时一模一样（带帧文件名）：只拼序号的旧键永远捞不到，
+      // 重新挂载时帧表是空的、画布先白一截（2026-12-30 FWMN 白屏同根）。
+      const frameName = frameFiles?.[i]
+        ? String(frameFiles[i]).split("/").pop() as string
+        : `${framePrefix}${i}${frameExtension}`;
+      const url = assetCache.get(`${videoId}_frame_${i}_${frameName}`);
       if (url) cached.set(i, url as string);
     }
     return cached;
@@ -216,8 +223,10 @@ export function useVideoFrames({
       for (let i = 0; i < frameCount; i++) {
         if (cancelled) return;
 
-        const frameAssetId = `${videoId}_frame_${i}`;
-        const frameName = `${framePrefix}${i}${frameExtension}`;
+        const frameName = frameFiles?.[i]
+          ? String(frameFiles[i]).split("/").pop() as string
+          : `${framePrefix}${i}${frameExtension}`;
+        const frameAssetId = `${videoId}_frame_${i}_${frameName}`;
 
         const cached = assetCache.get(frameAssetId);
         if (cached) {
@@ -269,7 +278,7 @@ export function useVideoFrames({
     return () => {
       cancelled = true;
     };
-  }, [videoId, frameCount, framePrefix, frameExtension, projectId, projectName, skip]);
+  }, [videoId, frameCount, framePrefix, frameExtension, frameFiles, projectId, projectName, skip]);
 
   return { frames, loading };
 }

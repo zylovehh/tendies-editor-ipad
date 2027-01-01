@@ -206,26 +206,54 @@ export function EditorProvider({
   // 多尺寸壁纸 v1：当前选中的尺寸（画布切换器）；编辑和预览都跟它走。
   // 切尺寸只改这个状态，不动原文档、不重新缩放全套图层。
   const [activeVariant, setActiveVariant] = useState<VariantId>("phone");
+  // 打开工程时默认显示它自己的尺寸：导入的 Duo 包（466×678）一打开
+  // 就按 Duo 外屏铺满看，不用先在手机尺寸里看一条居中画面再手动切。
+  // 只在文档第一次载入时对一次，之后手动切尺寸不受影响。
+  const variantInitRef = useRef(false);
+  useEffect(() => {
+    if (!doc || variantInitRef.current) return;
+    variantInitRef.current = true;
+    const match = VARIANTS.find(
+      (v) => Math.abs(v.width - doc.meta.width) <= 1 && Math.abs(v.height - doc.meta.height) <= 1,
+    );
+    if (match && match.id !== "phone") setActiveVariant(match.id);
+  }, [doc]);
   // 画布坐标 → 当前尺寸坐标的缩放：和 viewDoc 的缩放同一套——等比一个因子
   // s=min(宽比,高比)、位置按画布中心挪。以前 sx/sy 各算各的（宽比和高比
   // 差很多时，比如 iPad 竖屏切横屏 sx=1.44、sy=0.69），几何数值和实际
   // 显示对不上，拖动/缩放写回时位置乱跳、尺寸越拖越小像被锁死。
+  // 导入包的根画布不是编辑器尺寸时（根 440×956、方根套逻辑画布等），
+  // 手机/Duo 外屏预览按真机做法铺满裁切显示，不按整根塞进画布留白边；
+  // 编辑器自己建的项目画布就是某个尺寸，照常等比塞入，iPad 横竖屏
+  // 预览也保持老行为（背景铺满、前景居中）。
+  const coverCropView = useMemo(() => {
+    if (!doc) return false;
+    if (activeVariant !== "phone" && activeVariant !== "duoOuter") return false;
+    return !VARIANTS.some(
+      (v) => Math.abs(v.width - doc.meta.width) <= 1 && Math.abs(v.height - doc.meta.height) <= 1,
+    );
+  }, [doc, activeVariant]);
   const viewScale = useMemo(() => {
     const def = VARIANTS.find((v) => v.id === activeVariant) ?? VARIANTS[0];
     const baseW = doc?.meta.width || 390;
     const baseH = doc?.meta.height || 844;
-    const s = Math.min(def.width / baseW, def.height / baseH);
+    const s = coverCropView
+      ? Math.max(def.width / baseW, def.height / baseH)
+      : Math.min(def.width / baseW, def.height / baseH);
     return { sx: s, sy: s, s, baseW, baseH, targetW: def.width, targetH: def.height };
-  }, [doc?.meta.width, doc?.meta.height, activeVariant]);
+  }, [doc?.meta.width, doc?.meta.height, activeVariant, coverCropView]);
   // 当前尺寸的预览文档：原文档按画布比例缩过去、换上那套的图；
   // 只用来显示和预览，不保存（保存仍走原文档 doc）。
   const viewDoc = useMemo<ProjectDocument | null>(() => {
     if (!doc) return null;
     const def = VARIANTS.find((v) => v.id === activeVariant) ?? VARIANTS[0];
     if (activeVariant === "phone" && doc.meta.width === 390 && doc.meta.height === 844) return doc;
-    const scaled = buildScaledExportDoc(doc as any, def.width, def.height, activeVariant, { fillFullBleed: true });
+    const scaled = buildScaledExportDoc(doc as any, def.width, def.height, activeVariant, {
+      fillFullBleed: true,
+      coverCrop: coverCropView,
+    });
     return { ...doc, meta: scaled.meta, docs: scaled.docs } as unknown as ProjectDocument;
-  }, [doc, activeVariant]);
+  }, [doc, activeVariant, coverCropView]);
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lastSaveError, setLastSaveError] = useState<string | null>(null);
@@ -1196,6 +1224,7 @@ export function EditorProvider({
         videoId: layer.id, frameCount, fps,
         framePrefix: layer.framePrefix ?? `${layer.id}_frame_`,
         frameExtension: layer.frameExtension || ".jpg",
+        frameFiles: layer.frameFiles,
         width: canvasW, height: canvasH,
         contentsScale: layer.contentsScale,
       }),

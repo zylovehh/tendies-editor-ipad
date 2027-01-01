@@ -161,6 +161,12 @@ export function serializeLayer(
       typeof cr.w === 'number' && typeof cr.h === 'number') {
     setAttr(el, 'contentsRect', `${cr.x} ${cr.y} ${cr.w} ${cr.h}`);
   }
+  // contentsGravity：导入读回的摆法原样写回（resizeAspectFill 裁切铺满
+  // 框、resizeAspect 完整放进框），不写真机就按默认拉伸填满框，
+  // 和编辑器预览对不上。没存就不写（老行为）。
+  if (typeof (layer as any).contentsGravity === 'string' && (layer as any).contentsGravity) {
+    setAttr(el, 'contentsGravity', (layer as any).contentsGravity);
+  }
   const rotZ = (layer as any).rotation || 0;
   const rotX = (layer as any).rotationX || 0;
   const rotY = (layer as any).rotationY || 0;
@@ -252,7 +258,11 @@ export function serializeLayer(
     let framePrefix = videoLayer.framePrefix ?? `${layer.id}_frame_`;
     let frameExtension = videoLayer.frameExtension || '.jpg';
     if (!frameExtension.startsWith('.')) frameExtension = `.${frameExtension}`;
-    const framePath = (idx: number) => `assets/${framePrefix}${idx}${frameExtension}`;
+    const explicitFrames = Array.isArray(videoLayer.frameFiles) && videoLayer.frameFiles.length === frameCount
+      ? videoLayer.frameFiles : null;
+    const framePath = (idx: number) => explicitFrames
+      ? `assets/${String(explicitFrames[idx]).split('/').pop()}`
+      : `assets/${framePrefix}${idx}${frameExtension}`;
 
     setAttr(el, 'caplayKind', 'video');
     setAttr(el, 'caplayFrameCount', frameCount);
@@ -261,6 +271,7 @@ export function serializeLayer(
     setAttr(el, 'caplayAutoReverses', autoReverses ? 1 : 0);
     setAttr(el, 'caplayFramePrefix', framePrefix);
     setAttr(el, 'caplayFrameExtension', frameExtension);
+    if (explicitFrames) setAttr(el, 'caplayFrameFiles', JSON.stringify(explicitFrames.map((f: string) => String(f).split('/').pop())));
     setAttr(el, 'caplaySyncWWithState', syncWWithState ? 1 : 0);
     setAttr(el, 'caplayFrameLoop', frameLoop ? 1 : 0);
     setAttr(el, 'caplaySyncStateFrameMode', JSON.stringify(syncStateFrameMode));
@@ -805,6 +816,14 @@ export function serializeLayer(
             const d = Number.isFinite(n) ? n : 0;
             const realEl = doc.createElementNS(CAML_NS, 'real');
             realEl.setAttribute('value', String(d));
+            valuesEl.appendChild(realEl);
+          }
+        } else if (keyPath === 'contentsRect.origin.x' || keyPath === 'contentsRect.origin.y') {
+          // 图集换帧的裁切框原点：单位坐标小数照原样写，不取整。
+          for (const v of anim.values as Array<any>) {
+            const n = Number(v);
+            const realEl = doc.createElementNS(CAML_NS, 'real');
+            realEl.setAttribute('value', String(Number.isFinite(n) ? n : 0));
             valuesEl.appendChild(realEl);
           }
         } else if (keyPath === 'opacity') {

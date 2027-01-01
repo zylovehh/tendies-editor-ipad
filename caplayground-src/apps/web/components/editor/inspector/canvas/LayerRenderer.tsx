@@ -302,7 +302,25 @@ function LayerRendererInner({
           <TextRenderer layer={layer} />
         )}
         {layer.type === "image" && (
-          <ImageRenderer layer={layer} ca={ca} />
+          <ImageRenderer
+            layer={
+              // 图集换帧：裁切框原点动画值盖过静态 contentsRect，
+              // 不然导入的图集层只停在第一格、看着像不动。
+              animationOverrides['contentsRect.origin.x'] !== undefined ||
+              animationOverrides['contentsRect.origin.y'] !== undefined
+                ? {
+                    ...layer,
+                    contentsRect: {
+                      x: animationOverrides['contentsRect.origin.x'] ?? (layer as any).contentsRect?.x ?? 0,
+                      y: animationOverrides['contentsRect.origin.y'] ?? (layer as any).contentsRect?.y ?? 0,
+                      w: (layer as any).contentsRect?.w ?? 1,
+                      h: (layer as any).contentsRect?.h ?? 1,
+                    },
+                  }
+                : layer
+            }
+            ca={ca}
+          />
         )}
         {layer.type === "video" && (
           <VideoRenderer layer={layer} />

@@ -26,10 +26,14 @@ function referencedFilenamesForDoc(layers: any[]): Set<string> {
       if (l.type === "video") {
         const count = Math.max(0, Math.floor(l.frameCount || 0));
         // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
-        const prefix = l.framePrefix ?? `${l.id}_frame_`;
-        let ext = l.frameExtension || ".jpg";
-        if (!ext.startsWith(".")) ext = `.${ext}`;
-        for (let i = 0; i < count; i++) out.add(`${prefix}${i}${ext}`);
+        if (Array.isArray(l.frameFiles) && l.frameFiles.length === count && count > 0) {
+          for (const f of l.frameFiles) out.add(String(f).split("/").pop() as string);
+        } else {
+          const prefix = l.framePrefix ?? `${l.id}_frame_`;
+          let ext = l.frameExtension || ".jpg";
+          if (!ext.startsWith(".")) ext = `.${ext}`;
+          for (let i = 0; i < count; i++) out.add(`${prefix}${i}${ext}`);
+        }
       }
       if (l.type === "emitter" && Array.isArray(l.emitterCells)) {
         for (const c of l.emitterCells) {

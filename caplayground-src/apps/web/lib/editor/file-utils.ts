@@ -69,10 +69,14 @@ export function collectReferencedAssets(layers: AnyLayer[]): Set<string> {
       if (layer.type === "video") {
         const video = layer as VideoLayer;
         const frameCount = video.frameCount || 0;
-        const prefix = video.framePrefix || "";
-        const ext = video.frameExtension || "";
-        for (let i = 0; i < frameCount; i++) {
-          referenced.add(normalize(`${prefix}${i}${ext}`));
+        if (Array.isArray(video.frameFiles) && video.frameFiles.length === frameCount && frameCount > 0) {
+          for (const f of video.frameFiles) referenced.add(normalize(String(f).split("/").pop() || ""));
+        } else {
+          const prefix = video.framePrefix || "";
+          const ext = video.frameExtension || "";
+          for (let i = 0; i < frameCount; i++) {
+            referenced.add(normalize(`${prefix}${i}${ext}`));
+          }
         }
       }
 

@@ -6,7 +6,7 @@ import { LayoutGrid, List, Settings, Plus, ChevronRight, ChevronLeft, Images, Lo
 import { useLocalStorage } from "@/hooks/use-local-storage";
 import { ensureUniqueProjectName, createProject, listProjects, deleteProject } from "@/lib/storage";
 import { nsSave, nsSaveVerified, nsLoadBytesIfExists } from "@/lib/native-storage";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, jsonToProjectDoc, mergeLayeredDepthDocs, layersFromImportedRoot } from "@/lib/project-json";
 import type { AnyLayer } from "@/lib/ca/types";
 import type { ProjectJson, ProjectJsonDoc } from "@/lib/project-json";
 import type { CAAsset } from "@/lib/ca/types";
@@ -195,7 +195,7 @@ export default function ViewerPage() {
     const toDoc = (bundle: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any; wallpaperParallaxGroups?: any } | undefined): ProjectJsonDoc => {
       if (!bundle) return emptyProjectJsonDoc();
       const root = bundle.root as any;
-      const layers = Array.isArray(root.children) ? root.children : (root ? [root] : []);
+      const layers = layersFromImportedRoot(root, width, height);
       return {
         layers: normalizeLayerSrcTree(layers),
         selectedId: null,

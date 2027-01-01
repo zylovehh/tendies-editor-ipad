@@ -29,6 +29,7 @@ export function buildSyncVideoChildren(opts: {
   frameCount: number;
   framePrefix: string;
   frameExtension: string;
+  frameFiles?: string[];
   width: number;
   height: number;
   // 帧图像素倍率：1 倍帧写 1、3 倍帧写 3，导出时写进子图层 contentsScale。
@@ -42,7 +43,7 @@ export function buildSyncVideoChildren(opts: {
       id: childId,
       name: `帧${i + 1}`,
       type: "image",
-      src: `assets/${opts.framePrefix}${i}${opts.frameExtension}`,
+      src: `assets/${opts.frameFiles?.[i] ? String(opts.frameFiles[i]).split("/").pop() : `${opts.framePrefix}${i}${opts.frameExtension}`}`,
       size: { w: opts.width, h: opts.height },
       position: { x: opts.width / 2, y: opts.height / 2 },
       zPosition: initial[i],
@@ -67,6 +68,7 @@ export function buildFrameLoopChildren(opts: {
   fps: number;
   framePrefix: string;
   frameExtension: string;
+  frameFiles?: string[];
   width: number;
   height: number;
   contentsScale?: number;
@@ -83,7 +85,7 @@ export function buildFrameLoopChildren(opts: {
       id: childId,
       name: `帧${i + 1}`,
       type: "image",
-      src: `assets/${opts.framePrefix}${i}${opts.frameExtension}`,
+      src: `assets/${opts.frameFiles?.[i] ? String(opts.frameFiles[i]).split("/").pop() : `${opts.framePrefix}${i}${opts.frameExtension}`}`,
       size: { w: opts.width, h: opts.height },
       position: { x: opts.width / 2, y: opts.height / 2 },
       zPosition: i,

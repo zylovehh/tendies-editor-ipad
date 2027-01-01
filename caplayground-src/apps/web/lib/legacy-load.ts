@@ -5,7 +5,7 @@
 
 import { listFiles, getFile } from "@/lib/storage";
 import type { ProjectJson, ProjectJsonDoc, ProjectJsonMeta } from "@/lib/project-json";
-import { emptyProjectJsonDoc, normalizeLayerSrcTree } from "@/lib/project-json";
+import { emptyProjectJsonDoc, normalizeLayerSrcTree, layersFromImportedRoot } from "@/lib/project-json";
 import type { AnyLayer } from "@/lib/ca/types";
 
 const FIXED_STATES = ["Locked", "Unlock", "Sleep"] as const;
@@ -39,7 +39,9 @@ async function readDocFromFiles(
     const root = parseCAML(camlContent);
     if (root) {
       const rootLayer = root as any;
-      layers = ["Root Layer", "Background", "Floating"].includes(rootLayer?.name) && Array.isArray(rootLayer.children) ? rootLayer.children : [rootLayer];
+      // 根层和画布对不上时保留根层缩放对齐（见 layersFromImportedRoot），
+      // 不能剥根硬塞子图层，背景会左偏露白。
+      layers = layersFromImportedRoot(rootLayer, meta.width, meta.height);
       states = parseStates(main.data);
       stateOverrides = parseStateOverrides(main.data) as any;
       // 三画布都读视差表：分层深景包的视差表在 Background/Floating 文件里。

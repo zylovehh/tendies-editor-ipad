@@ -400,6 +400,60 @@ export function normalizeLayerSrcTree(layers: AnyLayer[]): AnyLayer[] {
   return walk(layers);
 }
 
+// 导入时从根层取图层：根层正好就是画布（尺寸对齐、框贴边、无缩放）
+// 时照老行为只取子图层；根层和画布对不上时不能剥掉根层硬塞子图层——
+// 背景根层 360x780、浮动根层 390x844 的包，子图层坐标是按 360x780
+// 摆的，剥根塞进 390x844 画布就左偏、右露白、底露白，真机是把每个
+// 根层各自缩放铺满屏幕的。这种包把根层留作一层、缩放对齐画布
+// （position 按 anchor 落到画布对应边、scale 补上画布/根层比例），
+// 子图层坐标一字不动，画布和真机就对上了。
+// BACKGROUND/FLOATING 分组包的根层只是场景容器，照旧取分组本身。
+export function layersFromImportedRoot(root: any, canvasW: number, canvasH: number): AnyLayer[] {
+  if (!root) return [];
+  const children = Array.isArray(root.children) ? root.children : null;
+  if (!children) return [root];
+  if (children.some((c: any) => c?.name === "BACKGROUND" || c?.name === "FLOATING")) return children;
+  const rootW = Number(root.size?.w ?? 0);
+  const rootH = Number(root.size?.h ?? 0);
+  if (!(rootW > 0) || !(rootH > 0) || !(canvasW > 0) || !(canvasH > 0)) return children;
+  const ax = Number(root.anchorPoint?.x ?? 0.5);
+  const ay = Number(root.anchorPoint?.y ?? 0.5);
+  const sx = Number(root.scaleX ?? root.scale ?? 1);
+  const sy = Number(root.scaleY ?? root.scale ?? 1);
+  const frameLeft = Number(root.position?.x ?? 0) - ax * rootW * sx;
+  const frameEdgeY = Number(root.position?.y ?? 0) - ay * rootH * sy;
+  // 只有纯容器根层（basic）才能剥掉只取子图层；根层自己带内容/变换
+  // （图片、视频、变换层等）剥掉就丢了那一层，留作一层缩放对齐。
+  const ownContent = !!root.type && root.type !== "basic"
+    && !(root.type === "shape" && !root.fill && !root.stroke);
+  const standard = !ownContent
+    && Math.abs(rootW - canvasW) < 1 && Math.abs(rootH - canvasH) < 1
+    && Math.abs(frameLeft) < 1 && Math.abs(frameEdgeY) < 1
+    && Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001
+    && !root.rotation && !root.rotationX && !root.rotationY;
+  if (standard) return children;
+  // 根层 bounds 对齐画布：缩放只按 bounds 比例，不叠根层自己的
+  // transform.scale。方根套逻辑画布那种包，根层被剥掉后逻辑画布
+  // bounds 正好是画布尺寸、scale 3 是给原方根像素坐标用的，
+  // 再叠上去画面就放大三倍跑偏；bounds 对齐后 scale 归 1 才对。
+  const fitX = canvasW / rootW;
+  const fitY = canvasH / rootH;
+  const wrapper: any = {
+    ...root,
+    position: { x: ax * canvasW, y: ay * canvasH },
+  };
+  if (Math.abs(fitX - fitY) < 0.0001) {
+    wrapper.scale = fitX;
+    delete wrapper.scaleX;
+    delete wrapper.scaleY;
+  } else {
+    wrapper.scale = 1;
+    wrapper.scaleX = fitX;
+    wrapper.scaleY = fitY;
+  }
+  return [wrapper as AnyLayer];
+}
+
 // scene.caml 类壁纸（s5/s6/s7 画布）的状态名是
 // "Sleep/Lock/Home PortraitUp Light|Dark"，网页播放器只认
 // Sleep/Locked/Unlock 三态，不映射的话导入后状态值一条都对不上，
@@ -585,10 +639,14 @@ export function collectSharedAssetFilenames(docLike: {
       if (l.type === "video") {
         const count = Math.max(0, Math.floor(l.frameCount || 0));
         // 前缀可能是空串（有的帧就叫 0.jpg、1.jpg…），空串是合法前缀，别用 || 吞掉。
-        const prefix = l.framePrefix ?? `${l.id}_frame_`;
-        let ext = l.frameExtension || ".jpg";
-        if (!ext.startsWith(".")) ext = `.${ext}`;
-        for (let i = 0; i < count; i++) out.add(`${prefix}${i}${ext}`);
+        if (Array.isArray(l.frameFiles) && l.frameFiles.length === count && count > 0) {
+          for (const f of l.frameFiles) out.add(basename(String(f)));
+        } else {
+          const prefix = l.framePrefix ?? `${l.id}_frame_`;
+          let ext = l.frameExtension || ".jpg";
+          if (!ext.startsWith(".")) ext = `.${ext}`;
+          for (let i = 0; i < count; i++) out.add(`${prefix}${i}${ext}`);
+        }
       }
       if (l.type === "emitter" && Array.isArray(l.emitterCells)) {
         for (const c of l.emitterCells) {

@@ -228,33 +228,85 @@ export function buildScaledExportDoc(
   // 就剩中间一条竖条、看着像尺寸错了。编辑器的 viewDoc 和导出都传这个选项；
   // 导出时没换图的同时写 contentsRect 裁切（见 fullBleedContentsRect），
   // 真机按默认拉伸填满框也不会变形；换了那套的图不写，那张图就是按这套尺寸准备的。
-  opts?: { fillFullBleed?: boolean },
+  opts?: { fillFullBleed?: boolean; coverCrop?: boolean },
 ): { meta: any; docs: { background: any; floating: any; wallpaper: any } } {
   const srcW = docLike.meta?.width || IPHONE_EXPORT_W;
   const srcH = docLike.meta?.height || IPHONE_EXPORT_H;
-  // 等比缩放因子：取宽高比里小的那个，保证图层不变形、也不超出新画布。
-  const s = Math.min(targetW / srcW, targetH / srcH);
-  const fillFullBleed = !!opts?.fillFullBleed;
+  // coverCrop：导入包的根画布不是编辑器尺寸（比如根 440×956、或方根里
+  // 套逻辑画布），真机是把根画布铺满屏幕、溢出裁掉。显示也照铺满裁切：
+  // 缩放因子取宽高比里大的那个，整体居中，溢出部分靠画布裁剪。
+  // 这种模式不再硬把铺满图层压成新画布尺寸——带放大构图的状态
+  // （锁屏背景放大偏移）一压就露白边，铺满缩放本身已经盖满了。
+  const coverCrop = !!opts?.coverCrop;
+  const s = coverCrop
+    ? Math.max(targetW / srcW, targetH / srcH)
+    : Math.min(targetW / srcW, targetH / srcH);
+  const fillFullBleed = !!opts?.fillFullBleed && !coverCrop;
+  // 铺满比例：放大构图的状态覆盖按这个比例映射，框自己盖满新画布。
+  const sCover = Math.max(targetW / srcW, targetH / srcH);
+  // 每层的位置数值活在哪个坐标系：顶层、或父层尺寸正好是原画布的，
+  // 位置是画布坐标，缩放时按画布中心挪；父层是场景/逻辑画布那种
+  // 嵌套容器的，位置是父层内部坐标，父层已经缩过了，这里只能乘 s，
+  // 再按画布中心挪就会把深层图层（列车、云、旅人）全挪跑偏。
+  type LayerInfo = {
+    canvasCoords: boolean;
+    basePos?: { x: number; y: number };
+    baseSize?: { w: number; h: number };
+  };
+  const layerInfo = new Map<string, LayerInfo>();
+  const collectInfo = (layers: any[], parentSize: { w: number; h: number } | null) => {
+    for (const l of layers || []) {
+      if (!l) continue;
+      const canvasCoords =
+        !parentSize ||
+        (Math.abs(parentSize.w - srcW) <= srcW * 0.02 &&
+          Math.abs(parentSize.h - srcH) <= srcH * 0.02);
+      if (l.id) {
+        layerInfo.set(l.id, {
+          canvasCoords,
+          basePos: l.position ? { x: l.position.x ?? 0, y: l.position.y ?? 0 } : undefined,
+          baseSize: l.size ? { w: l.size.w ?? 0, h: l.size.h ?? 0 } : undefined,
+        });
+      }
+      if (Array.isArray(l.children)) {
+        collectInfo(l.children, l.size ? { w: l.size.w ?? 0, h: l.size.h ?? 0 } : parentSize);
+      }
+    }
+  };
+  collectInfo(docLike.docs.background?.layers, null);
+  collectInfo(docLike.docs.floating?.layers, null);
+  collectInfo(docLike.docs.wallpaper?.layers, null);
   // 铺满原画布的图片图层才填满新画布（贴纸类小图层不算，照常等比缩）。
   // 图片和视频都算：视频图层以前被漏掉，手机竖视频切到 iPad 横屏只剩中间一条。
+  // 铺满按缩放后的实际框算：bounds 不到画布、靠 transform.scale 放大
+  // 铺满的背景图也算，只看 bounds 会漏掉它、切尺寸就露白边。
   const isFullBleedImage = (l: any): boolean =>
     fillFullBleed &&
+    // 只认活在画布坐标系里的铺满图：嵌套场景里的底图（父层是
+    // 场景容器）硬压成新画布尺寸会跟父层缩放叠加，位置尺寸全偏。
+    (layerInfo.get(l?.id)?.canvasCoords ?? true) &&
     (l?.type === "image" || l?.type === "video") &&
     l.size && typeof l.size === "object" &&
-    (l.size.w ?? 0) >= srcW * 0.99 &&
-    (l.size.h ?? 0) >= srcH * 0.99;
-  // 铺满图层的位置按宽高各自的比例挪（保持相对位置），尺寸直接改成新画布。
-  const fillPos = (pos: any) => ({
-    ...pos,
-    x: ((pos?.x ?? 0) / srcW) * targetW,
-    y: ((pos?.y ?? 0) / srcH) * targetH,
+    (l.size.w ?? 0) * Math.abs(l.scaleX ?? l.scale ?? 1) >= srcW * 0.99 &&
+    (l.size.h ?? 0) * Math.abs(l.scaleY ?? l.scale ?? 1) >= srcH * 0.99;
+  // 铺满图层对齐新画布：尺寸改成新画布，position 按 anchor 落到新画布
+  // 对应边（框正好贴满画布），缩放清掉。以前 position 按原位置比例挪，
+  // 原包背景框比画布大又偏移（视差留边）时，尺寸缩回画布、偏移还留着，
+  // 就左偏、右露白、底露白。
+  const anchorOf = (l: any) => ({
+    x: Number(l?.anchorPoint?.x ?? 0.5),
+    y: Number(l?.anchorPoint?.y ?? 0.5),
   });
+  const fillPos = (l: any) => {
+    const a = anchorOf(l);
+    return { ...(l?.position || {}), x: a.x * targetW, y: a.y * targetH };
+  };
   const fillSize = { w: targetW, h: targetH };
-  // 铺满图层 id 集合：状态覆盖里也要跟着改。
-  const fullBleedIds = new Set<string>();
+  // 铺满图层 id -> anchor：状态覆盖里也要按 anchor 对齐。
+  const fullBleedAnchors = new Map<string, { x: number; y: number }>();
   const collectFullBleed = (layers: any[]) => {
     for (const l of layers || []) {
-      if (isFullBleedImage(l)) fullBleedIds.add(l.id);
+      if (isFullBleedImage(l)) fullBleedAnchors.set(l.id, anchorOf(l));
       if (Array.isArray(l.children)) collectFullBleed(l.children);
     }
   };
@@ -276,7 +328,7 @@ export function buildScaledExportDoc(
   const fullBleedContentsRect = (l: any): { x: number; y: number; w: number; h: number } | null => {
     if (!l || !l.size || typeof l.size !== "object") return null;
     if (imageSwappedForVariant(l)) return null;
-    return coverContentsRect(l.size.w, l.size.h, targetW, targetH);
+    return coverContentsRect(l.size.w * Math.abs(l.scaleX ?? l.scale ?? 1), l.size.h * Math.abs(l.scaleY ?? l.scale ?? 1), targetW, targetH);
   };
   // 换图：填了那套图片的图层换用那套的图（没填的仍用手机那张）。
   const swapImage = (l: any): any => {
@@ -297,10 +349,43 @@ export function buildScaledExportDoc(
     w: (size?.w ?? 0) * s,
     h: (size?.h ?? 0) * s,
   });
+  // 动画数值跟图层一起缩：位置/尺寸类数值活在父层坐标系里，
+  // 图层缩了、动画值不缩，播放时图层就跳回原坐标（看着跑偏或不动）。
+  // 画布坐标的按中心挪，父层内部坐标的只乘 s；位移差永远只乘 s；
+  // 旋转、透明度、缩放、裁切框原点是无量纲的，不动。
+  const scaleAnimations = (l: any, canvasCoords: boolean): any => {
+    if (!Array.isArray(l?.animations) || l.animations.length === 0) return l;
+    const posX = (v: number) => (canvasCoords ? targetW / 2 + (v - srcW / 2) * s : v * s);
+    const posY = (v: number) => (canvasCoords ? targetH / 2 + (v - srcH / 2) * s : v * s);
+    return {
+      ...l,
+      animations: l.animations.map((a: any) => {
+        if (!a || !Array.isArray(a.values)) return a;
+        switch (a.keyPath) {
+          case "position":
+            return { ...a, values: a.values.map((v: any) => ({ ...v, x: posX(v?.x ?? 0), y: posY(v?.y ?? 0) })) };
+          case "position.x":
+            return { ...a, values: a.values.map((v: any) => posX(Number(v) || 0)) };
+          case "position.y":
+            return { ...a, values: a.values.map((v: any) => posY(Number(v) || 0)) };
+          case "transform.translation.x":
+          case "transform.translation.y":
+          case "bounds.size.width":
+          case "bounds.size.height":
+            return { ...a, values: a.values.map((v: any) => (Number(v) || 0) * s) };
+          case "bounds":
+            return { ...a, values: a.values.map((v: any) => ({ ...v, w: (v?.w ?? 0) * s, h: (v?.h ?? 0) * s })) };
+          default:
+            return a;
+        }
+      }),
+    };
+  };
+  const canvasCoordsOf = (l: any): boolean => layerInfo.get(l?.id)?.canvasCoords ?? true;
   // 深层图层（父级已等比缩放）：位置和尺寸直接乘 s。铺满图层改填满新画布。
   const scaleDeep = (layers: any[]): any[] =>
     (layers || []).map((l: any) => {
-      const out: any = swapImage({ ...l });
+      const out: any = scaleAnimations(swapImage({ ...l }), canvasCoordsOf(l));
       if (l.position && typeof l.position === "object") {
         out.position = { ...l.position, x: (l.position.x ?? 0) * s, y: (l.position.y ?? 0) * s };
       }
@@ -308,7 +393,8 @@ export function buildScaledExportDoc(
       if (Array.isArray(l.children)) out.children = scaleDeep(l.children);
       if (isFullBleedImage(l)) {
         out.size = { ...fillSize };
-        if (l.position && typeof l.position === "object") out.position = fillPos(l.position);
+        out.scale = 1; delete out.scaleX; delete out.scaleY;
+        if (l.position && typeof l.position === "object") out.position = fillPos(l);
         const rect = fullBleedContentsRect(l);
         if (rect) out.contentsRect = rect;
       }
@@ -322,13 +408,14 @@ export function buildScaledExportDoc(
         const next: any = swapImage({ ...l, position: { x: targetW / 2, y: targetH / 2 }, size: { w: targetW, h: targetH } });
         if (Array.isArray(l.children)) {
           next.children = l.children.map((c: any) => {
-            const cn: any = swapImage({ ...c });
+            const cn: any = scaleAnimations(swapImage({ ...c }), canvasCoordsOf(c));
             if (c.position && typeof c.position === "object") cn.position = scalePosCentered(c.position);
             if (c.size && typeof c.size === "object") cn.size = scaleSize(c.size);
             if (Array.isArray(c.children)) cn.children = scaleDeep(c.children);
             if (isFullBleedImage(c)) {
               cn.size = { ...fillSize };
-              if (c.position && typeof c.position === "object") cn.position = fillPos(c.position);
+              cn.scale = 1; delete cn.scaleX; delete cn.scaleY;
+              if (c.position && typeof c.position === "object") cn.position = fillPos(c);
               const rect = fullBleedContentsRect(c);
               if (rect) cn.contentsRect = rect;
             }
@@ -338,38 +425,75 @@ export function buildScaledExportDoc(
         return next;
       }
       // 非根容器的顶层图层：同样按画布中心等比挪。铺满图层改填满新画布。
-      const next: any = swapImage({ ...l });
+      const next: any = scaleAnimations(swapImage({ ...l }), true);
       if (l.position && typeof l.position === "object") next.position = scalePosCentered(l.position);
       if (l.size && typeof l.size === "object") next.size = scaleSize(l.size);
       if (Array.isArray(l.children)) next.children = scaleDeep(l.children);
       if (isFullBleedImage(l)) {
         next.size = { ...fillSize };
-        if (l.position && typeof l.position === "object") next.position = fillPos(l.position);
+        next.scale = 1; delete next.scaleX; delete next.scaleY;
+        if (l.position && typeof l.position === "object") next.position = fillPos(l);
         const rect = fullBleedContentsRect(l);
         if (rect) next.contentsRect = rect;
       }
       return next;
     });
   // 状态覆盖里的位置/尺寸跟图层一起缩（只动位置和尺寸，旋转和透明度不动）。
+  // 位置数值按图层所在的坐标系缩：画布坐标按中心挪，嵌套场景里的
+  // 内部坐标只乘 s——以前一律按画布中心挪，方根套逻辑画布那种包
+  // （场景、列车、旅人的位置都在内部坐标里）一切尺寸就全跑偏。
+  // 铺满图层的状态覆盖：只有跟基准构图差不多时才对齐填满新画布；
+  // 某个状态把背景放大偏移构图（锁屏放大裁切）时，硬压成新画布尺寸
+  // 又保留偏移就会露白边，这种照常等比缩，放大后的框自己盖满。
   const scaleOverrides = (
     so: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> | undefined,
   ) => {
     if (!so) return so;
     const out: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
     for (const [state, list] of Object.entries(so)) {
+      // 先按目标图层看这个状态的构图有没有明显放大/偏移。
+      const zoomed = new Set<string>();
+      for (const o of list) {
+        if (typeof o.value !== "number" || !fullBleedAnchors.has(o.targetId)) continue;
+        const info = layerInfo.get(o.targetId);
+        if (!info) continue;
+        if (o.keyPath === "bounds.size.width" && info.baseSize && Math.abs(o.value - info.baseSize.w) > info.baseSize.w * 0.03) zoomed.add(o.targetId);
+        if (o.keyPath === "bounds.size.height" && info.baseSize && Math.abs(o.value - info.baseSize.h) > info.baseSize.h * 0.03) zoomed.add(o.targetId);
+        if (o.keyPath === "position.x" && info.basePos && Math.abs(o.value - info.basePos.x) > srcW * 0.03) zoomed.add(o.targetId);
+        if (o.keyPath === "position.y" && info.basePos && Math.abs(o.value - info.basePos.y) > srcH * 0.03) zoomed.add(o.targetId);
+      }
       out[state] = list.map((o) => {
         if (typeof o.value !== "number") return o;
-        // 铺满图层的状态覆盖也跟着填满新画布（位置按宽高各自的比例挪）。
-        if (fullBleedIds.has(o.targetId)) {
-          if (o.keyPath === "position.x") return { ...o, value: (o.value / srcW) * targetW };
-          if (o.keyPath === "position.y") return { ...o, value: (o.value / srcH) * targetH };
+        const fbAnchor = fullBleedAnchors.get(o.targetId);
+        if (fbAnchor && !zoomed.has(o.targetId)) {
+          if (o.keyPath === "position.x") return { ...o, value: fbAnchor.x * targetW };
+          if (o.keyPath === "position.y") return { ...o, value: fbAnchor.y * targetH };
           if (o.keyPath === "bounds.size.width") return { ...o, value: targetW };
           if (o.keyPath === "bounds.size.height") return { ...o, value: targetH };
+          if (o.keyPath === "transform.scale" || o.keyPath === "transform.scale.xy"
+            || o.keyPath === "transform.scale.x" || o.keyPath === "transform.scale.y") {
+            return { ...o, value: 1 };
+          }
         }
-        if (o.keyPath === "position.x") return { ...o, value: targetW / 2 + (o.value - srcW / 2) * s };
-        if (o.keyPath === "position.y") return { ...o, value: targetH / 2 + (o.value - srcH / 2) * s };
+        if (fbAnchor && zoomed.has(o.targetId)) {
+          // 放大构图：按铺满比例映射位置和尺寸，构图不压扁、框盖满。
+          if (o.keyPath === "position.x") return { ...o, value: targetW / 2 + (o.value - srcW / 2) * sCover };
+          if (o.keyPath === "position.y") return { ...o, value: targetH / 2 + (o.value - srcH / 2) * sCover };
+          if (o.keyPath === "bounds.size.width") return { ...o, value: o.value * sCover };
+          if (o.keyPath === "bounds.size.height") return { ...o, value: o.value * sCover };
+        }
+        const canvasCoords = layerInfo.get(o.targetId)?.canvasCoords ?? true;
+        if (o.keyPath === "position.x") {
+          return { ...o, value: canvasCoords ? targetW / 2 + (o.value - srcW / 2) * s : o.value * s };
+        }
+        if (o.keyPath === "position.y") {
+          return { ...o, value: canvasCoords ? targetH / 2 + (o.value - srcH / 2) * s : o.value * s };
+        }
         if (o.keyPath === "bounds.size.width") return { ...o, value: o.value * s };
         if (o.keyPath === "bounds.size.height") return { ...o, value: o.value * s };
+        if (o.keyPath === "transform.translation.x" || o.keyPath === "transform.translation.y") {
+          return { ...o, value: o.value * s };
+        }
         return o;
       });
     }
